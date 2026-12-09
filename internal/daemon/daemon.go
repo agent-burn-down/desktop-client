@@ -59,6 +59,7 @@ type Daemon struct {
 	logFile      io.Closer
 	repo         string
 	repoResolver *codexrepo.Resolver
+	traceSession *normalize.TraceSessions
 
 	retentionDays int
 
@@ -103,6 +104,7 @@ func assemble(opts Options, dir string, logger *slog.Logger, logFile io.Closer) 
 		logFile:       logFile,
 		repo:          opts.Repo,
 		repoResolver:  codexrepo.New(opts.CodexHome),
+		traceSession:  normalize.NewTraceSessions(),
 		retentionDays: cfg.Retention(),
 		lastRollup:    time.Now(),
 	}
@@ -125,6 +127,7 @@ func (d *Daemon) startReceiver(port int, token string) error {
 		Port:           port,
 		Handler:        d.handleLogs,
 		MetricsHandler: d.handleMetrics,
+		TracesHandler:  d.handleTraces,
 		Counters:       d.countersSnapshot,
 		Logger:         d.logger,
 		Token:          token,
@@ -144,6 +147,22 @@ func (d *Daemon) startReceiver(port int, token string) error {
 // OTLP response; the receiver always answers 200 regardless.
 func (d *Daemon) handleLogs(payload map[string]any) (accepted, dropped int) {
 	events, normDropped := normalize.NormalizeLogBatch(payload, d.repo)
+	return d.ingestEvents(events, normDropped)
+}
+
+// handleTraces is the receiver's traces handler. Copilot CLI exports spans,
+// not log records; NormalizeTraceBatch turns them into the same normalized
+// events, which then follow the logs pipeline exactly.
+func (d *Daemon) handleTraces(payload map[string]any) (accepted, dropped int) {
+	events, normDropped := normalize.NormalizeTraceBatch(payload, d.repo, d.traceSession)
+	return d.ingestEvents(events, normDropped)
+}
+
+// ingestEvents runs normalized events through repo enrichment, session
+// summaries, the noise filter, and the durable queue.
+func (d *Daemon) ingestEvents(
+	events []api.NormalizedEvent, normDropped int,
+) (accepted, dropped int) {
 	d.enrichRepos(events)
 	d.counters.Add(counters.Received, int64(len(events)+normDropped))
 	d.counters.Add(counters.Normalized, int64(len(events)))
@@ -201,6 +220,12 @@ func eventSessionID(event api.NormalizedEvent) string {
 func (d *Daemon) resolveEventRepo(event api.NormalizedEvent, sessionID string) string {
 	if event.EventName != nil && strings.HasPrefix(*event.EventName, "codex.") {
 		return d.repoResolver.Resolve(sessionID)
+	}
+	// Copilot session IDs never appear in Claude or Codex session files, and
+	// Copilot telemetry carries no working directory, so there is nothing to
+	// resolve against.
+	if event.EventName != nil && strings.HasPrefix(*event.EventName, "copilot.") {
+		return ""
 	}
 	if repo := d.repoResolver.ResolveClaude(sessionID); repo != "" {
 		return repo

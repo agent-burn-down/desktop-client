@@ -495,3 +495,87 @@ func TestRetentionWiring(t *testing.T) {
 		t.Fatalf("acked after prune = %d, want 4 (recent rows kept)", s.Acked)
 	}
 }
+
+// copilotTracesFixture is a Copilot CLI OTLP/HTTP traces payload: an
+// invoke_agent root (no event of its own), a chat span carrying the session
+// and token usage, and an execute_tool span that inherits the session by trace.
+func copilotTracesFixture() map[string]any {
+	str := func(k, v string) map[string]any {
+		return map[string]any{"key": k, "value": map[string]any{"stringValue": v}}
+	}
+	num := func(k, v string) map[string]any {
+		return map[string]any{"key": k, "value": map[string]any{"intValue": v}}
+	}
+	span := func(name string, attrs ...any) map[string]any {
+		return map[string]any{
+			"traceId": "trace-1", "name": name,
+			"startTimeUnixNano": "1765200000000000000",
+			"endTimeUnixNano":   "1765200001000000000",
+			"attributes":        attrs,
+		}
+	}
+	return map[string]any{"resourceSpans": []any{map[string]any{
+		"resource": map[string]any{"attributes": []any{str("service.name", "github-copilot")}},
+		"scopeSpans": []any{map[string]any{
+			"scope": map[string]any{"name": "github.copilot"},
+			"spans": []any{
+				span("execute_tool view",
+					str("gen_ai.operation.name", "execute_tool"), str("gen_ai.tool.name", "view")),
+				span("chat gpt-5.4-mini",
+					str("gen_ai.operation.name", "chat"), str("gen_ai.conversation.id", "cp-sess"),
+					str("gen_ai.response.model", "gpt-5.4-mini"),
+					num("gen_ai.usage.input_tokens", "500"), num("gen_ai.usage.output_tokens", "40")),
+				span("invoke_agent",
+					str("gen_ai.operation.name", "invoke_agent"), str("gen_ai.conversation.id", "cp-sess"),
+					num("gen_ai.usage.input_tokens", "500")),
+			},
+		}},
+	}}}
+}
+
+// TestEndToEndCopilotTracesPipeline posts Copilot spans to /v1/traces through a
+// real receiver and proves they reach the backend as copilot.* events with the
+// session resolved for the tool span and no double-counted invoke_agent tokens.
+func TestEndToEndCopilotTracesPipeline(t *testing.T) {
+	mock := &backendMock{policy: api.Policy{FlushIntervalSeconds: 1, MaxBatchSize: 500}}
+	srv := mock.server(t)
+	d := newTestDaemon(t, mock, srv.URL)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	runDone := make(chan error, 1)
+	go func() { runDone <- d.Run(ctx) }()
+
+	body, _ := json.Marshal(copilotTracesFixture())
+	resp, err := http.Post("http://"+d.ReceiverAddr()+"/v1/traces", "application/json",
+		bytes.NewReader(body))
+	if err != nil {
+		t.Fatalf("post traces: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("post traces status = %d, want 200", resp.StatusCode)
+	}
+
+	waitFor(t, 5*time.Second, func() bool { return len(mock.delivered()) >= 2 })
+	var input int64
+	byName := map[string]api.NormalizedEvent{}
+	for _, ev := range mock.delivered() {
+		byName[derefStr(ev.EventName)] = ev
+		input += derefI64(ev.InputTokens)
+	}
+	chat, tool := byName["copilot.api_request"], byName["copilot.tool_result"]
+	if derefStr(chat.SessionID) != "cp-sess" || derefStr(tool.SessionID) != "cp-sess" {
+		t.Fatalf("sessions = %q/%q, want cp-sess", derefStr(chat.SessionID), derefStr(tool.SessionID))
+	}
+	if derefStr(chat.Model) != "gpt-5.4-mini" || derefStr(tool.ToolName) != "view" {
+		t.Fatalf("chat model %q / tool name %q", derefStr(chat.Model), derefStr(tool.ToolName))
+	}
+	if input != 500 {
+		t.Fatalf("delivered input tokens = %d, want 500 (invoke_agent must not double-count)", input)
+	}
+
+	cancel()
+	if err := <-runDone; err != nil {
+		t.Fatalf("Run returned error: %v", err)
+	}
+}

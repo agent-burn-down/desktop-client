@@ -1,12 +1,14 @@
 # Architecture
 
 The collector is a single daemon (`burndown-cli serve`) with a linear pipeline.
-Claude Code and Codex export OTLP telemetry to a loopback endpoint; the daemon
+Claude Code, Codex, and Copilot CLI export OTLP telemetry to a loopback
+endpoint; the daemon
 normalizes it to metadata, queues it durably, and uploads it to the backend.
 
 ```mermaid
 flowchart LR
-    A["Claude Code / Codex"] -->|"OTLP over HTTP<br/>127.0.0.1:8765/v1/logs"| R[receiver]
+    A["Claude Code / Codex"] -->|"OTLP logs over HTTP<br/>127.0.0.1:8765/v1/logs"| R[receiver]
+    C["Copilot CLI"] -->|"OTLP traces over HTTP<br/>127.0.0.1:8765/v1/traces"| R
     R --> N[normalize]
     N --> F[filter]
     F --> Q[("event + session queues<br/>~/.burndown/queue.db")]
@@ -16,8 +18,8 @@ flowchart LR
 
 ## Stages
 
-**receiver** — binds `127.0.0.1:8765` and accepts OTLP/HTTP log batches at
-`/v1/logs`. It refuses to bind any non-loopback address, so telemetry never
+**receiver** — binds `127.0.0.1:8765` and accepts OTLP/HTTP JSON batches at
+`/v1/logs` (Claude Code, Codex), `/v1/metrics`, and `/v1/traces` (Copilot CLI). It refuses to bind any non-loopback address, so telemetry never
 leaves the machine unencrypted or reaches the network. `setup` also writes a
 random per-installation token into the agents' `OTEL_EXPORTER_OTLP_HEADERS`;
 the receiver validates it when present but currently still accepts a request
@@ -27,6 +29,17 @@ with no token (tolerate phase), counting it under `/healthz`'s
 **normalize** — flattens each OTLP log record into a `NormalizedEvent` built from
 a fixed metadata allowlist (see [Privacy](privacy.md)). Records without a usable
 event name are dropped; free text is never copied.
+
+Copilot CLI spans take the same path after conversion: each `chat` span becomes
+a `copilot.api_request` with model and token usage, each `execute_tool` span a
+`copilot.tool_result`, and the `github.copilot.session.shutdown` span event a
+`copilot.session.end` that closes the session summary. `invoke_agent` spans
+produce no event of their own because their token totals repeat the `chat`
+spans beneath them. Copilot omits `gen_ai.conversation.id` from `execute_tool`
+spans, so the daemon keeps a bounded trace-id → session map (4,096 traces) to
+attribute tool calls that arrive in a later export batch than their chat span.
+Copilot telemetry carries no working directory, so Copilot events have no
+`repo` unless `serve --repo` is set.
 
 For agent logs, the daemon resolves the session id against local metadata. Codex
 uses `~/.codex/sessions/**/*.jsonl` and archived sessions; Claude Code uses

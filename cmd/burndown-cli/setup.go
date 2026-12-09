@@ -15,9 +15,9 @@ import (
 
 // setupFlags holds the parsed `setup` command flags.
 type setupFlags struct {
-	port                      int
-	check, all, claude, codex bool
-	yes                       bool
+	port                               int
+	check, all, claude, codex, copilot bool
+	yes                                bool
 }
 
 // newSetupCmd builds the `setup` command: write OTEL config for detected agents
@@ -26,10 +26,12 @@ func newSetupCmd() *cobra.Command {
 	f := &setupFlags{}
 	cmd := &cobra.Command{
 		Use:   "setup",
-		Short: "Configure Claude Code and Codex to export telemetry to the collector",
+		Short: "Configure Claude Code, Codex, and Copilot CLI to export telemetry to the collector",
 		Long: "Detect installed agents and add the OTEL settings that point them at\n" +
 			"the local collector. Only missing keys are added; existing values are\n" +
-			"preserved; changed files are backed up first. A second run is a no-op.",
+			"preserved; changed files are backed up first. A second run is a no-op.\n\n" +
+			"Copilot CLI reads OTEL settings only from its environment, so setup adds a\n" +
+			"marked block to your zsh/bash rc file that wraps `copilot` and `gh copilot`.",
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -38,9 +40,11 @@ func newSetupCmd() *cobra.Command {
 	}
 	cmd.Flags().IntVar(&f.port, "port", receiver.DefaultPort, "receiver port the agents export to")
 	cmd.Flags().BoolVar(&f.check, "check", false, "dry run: print changes, nonzero exit if pending")
-	cmd.Flags().BoolVar(&f.all, "all", false, "configure both agents regardless of detection")
+	cmd.Flags().BoolVar(&f.all, "all", false, "configure every agent regardless of detection")
 	cmd.Flags().BoolVar(&f.claude, "claude", false, "configure Claude Code (even if not detected)")
 	cmd.Flags().BoolVar(&f.codex, "codex", false, "configure Codex (even if not detected)")
+	cmd.Flags().BoolVar(&f.copilot, "copilot", false,
+		"configure GitHub Copilot CLI (even if not detected)")
 	cmd.Flags().BoolVar(&f.yes, "yes", false, "skip the confirmation prompt")
 	return cmd
 }
@@ -84,9 +88,9 @@ func runSetup(cmd *cobra.Command, f *setupFlags) error {
 // targets records which agents to configure plus the detection facts used to
 // report honestly on those left out.
 type targets struct {
-	claude, codex       bool
-	detClaude, detCodex bool
-	claudeDir, codexDir string
+	claude, codex, copilot          bool
+	detClaude, detCodex, detCopilot bool
+	claudeDir, codexDir, copilotDir string
 }
 
 // gatherPlans resolves targets, reports detection honestly, ensures the
@@ -100,7 +104,8 @@ func gatherPlans(cmd *cobra.Command, f *setupFlags) ([]agentPlan, error) {
 	out := cmd.OutOrStdout()
 	reportDetection(out, "Claude Code", t.claudeDir, t.detClaude, t.claude)
 	reportDetection(out, "Codex", t.codexDir, t.detCodex, t.codex)
-	if !t.claude && !t.codex {
+	reportDetection(out, "Copilot CLI", t.copilotDir, t.detCopilot, t.copilot)
+	if !t.claude && !t.codex && !t.copilot {
 		return nil, nil
 	}
 	store, err := credstore.Open()
@@ -111,7 +116,7 @@ func gatherPlans(cmd *cobra.Command, f *setupFlags) ([]agentPlan, error) {
 	if err != nil {
 		return nil, err
 	}
-	return buildPlans(t, resolvePort(cmd, f.port), token)
+	return buildPlans(out, t, resolvePort(cmd, f.port), token)
 }
 
 // resolveTargets runs detection and applies the force flags to decide which
@@ -125,25 +130,32 @@ func resolveTargets(f *setupFlags) (targets, error) {
 	if err != nil {
 		return targets{}, err
 	}
-	wantClaude, wantCodex := selectAgents(f, detClaude, detCodex)
-	return targets{
-		claude: wantClaude, codex: wantCodex,
-		detClaude: detClaude, detCodex: detCodex,
-		claudeDir: claudeDir, codexDir: codexDir,
-	}, nil
+	detCopilot, copilotDir, err := setup.DetectCopilot()
+	if err != nil {
+		return targets{}, err
+	}
+	t := targets{
+		detClaude: detClaude, detCodex: detCodex, detCopilot: detCopilot,
+		claudeDir: claudeDir, codexDir: codexDir, copilotDir: copilotDir,
+	}
+	selectAgents(f, &t)
+	return t, nil
 }
 
 // selectAgents targets detected agents by default, or exactly those named by
-// the --all/--claude/--codex force flags when any is set.
-func selectAgents(f *setupFlags, detClaude, detCodex bool) (claude, codex bool) {
-	if !f.all && !f.claude && !f.codex {
-		return detClaude, detCodex
+// the --all/--claude/--codex/--copilot force flags when any is set.
+func selectAgents(f *setupFlags, t *targets) {
+	if !f.all && !f.claude && !f.codex && !f.copilot {
+		t.claude, t.codex, t.copilot = t.detClaude, t.detCodex, t.detCopilot
+		return
 	}
-	return f.all || f.claude, f.all || f.codex
+	t.claude, t.codex, t.copilot = f.all || f.claude, f.all || f.codex, f.all || f.copilot
 }
 
-// buildPlans computes the pending change set for each selected agent.
-func buildPlans(t targets, port int, token string) ([]agentPlan, error) {
+// buildPlans computes the pending change set for each selected agent. An
+// unsupported login shell skips Copilot with a warning instead of failing the
+// whole run, since the Claude and Codex edits don't depend on it.
+func buildPlans(w io.Writer, t targets, port int, token string) ([]agentPlan, error) {
 	var plans []agentPlan
 	if t.claude {
 		p, err := setup.PlanClaude(port, token)
@@ -158,6 +170,17 @@ func buildPlans(t targets, port int, token string) ([]agentPlan, error) {
 			return nil, err
 		}
 		plans = append(plans, agentPlan{name: "Codex", plan: p})
+	}
+	if t.copilot {
+		p, err := setup.PlanCopilot(port, token)
+		switch {
+		case errors.Is(err, setup.ErrUnsupportedShell):
+			outf(w, "Copilot CLI: skipped: %v\n", err)
+		case err != nil:
+			return nil, err
+		default:
+			plans = append(plans, agentPlan{name: "Copilot CLI", plan: p})
+		}
 	}
 	return plans, nil
 }
@@ -207,7 +230,8 @@ func applyPlans(w io.Writer, plans []agentPlan) error {
 		}
 		outf(w, "%s: updated\n", ap.name)
 	}
-	outln(w, "Restart Claude Code and Codex so the new OTEL settings take effect.")
+	outln(w, "Restart Claude Code and Codex, and open a new shell for Copilot CLI, "+
+		"so the new OTEL settings take effect.")
 	restartCollectorService(w)
 	return nil
 }

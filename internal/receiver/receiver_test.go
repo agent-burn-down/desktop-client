@@ -198,6 +198,41 @@ func TestMetricsHandlerInvoked(t *testing.T) {
 	}
 }
 
+// TestTracesHandlerInvokedAndCounted proves /v1/traces decodes the body, hands
+// it to TracesHandler, and is counted under traces_received on /healthz.
+func TestTracesHandlerInvokedAndCounted(t *testing.T) {
+	var lastPayload map[string]any
+	s := startTest(t, Config{TracesHandler: func(p map[string]any) (int, int) {
+		lastPayload = p
+		return 2, 1
+	}})
+	status, body := post(t, s, "/v1/traces", "application/json", []byte(`{"resourceSpans":[]}`))
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200", status)
+	}
+	if body["accepted"].(float64) != 2 || body["dropped"].(float64) != 1 {
+		t.Fatalf("traces response = %v, want accepted=2 dropped=1", body)
+	}
+	if _, ok := lastPayload["resourceSpans"]; !ok {
+		t.Fatalf("TracesHandler got %v, want the decoded payload", lastPayload)
+	}
+	_, health := healthGet(t, s)
+	counters := health["counters"].(map[string]any)
+	if counters["traces_received"].(float64) != 1 {
+		t.Fatalf("traces_received = %v, want 1", counters["traces_received"])
+	}
+}
+
+// TestTracesWithoutHandlerAccepted proves a daemon with no traces pipeline
+// still answers 200 (an agent must never observe collector failure).
+func TestTracesWithoutHandlerAccepted(t *testing.T) {
+	s := startTest(t, Config{})
+	status, body := post(t, s, "/v1/traces", "application/json", []byte(`{}`))
+	if status != http.StatusOK || body["accepted"].(float64) != 0 {
+		t.Fatalf("traces response = %d %v, want 200 accepted=0", status, body)
+	}
+}
+
 // TestMetricsHandlerPanicRecoveredNotLeaked mirrors
 // TestHandlerPanicRecoveredNotLeaked for /v1/metrics.
 func TestMetricsHandlerPanicRecoveredNotLeaked(t *testing.T) {
@@ -369,11 +404,13 @@ func TestIsLoopbackHost(t *testing.T) {
 // accepted, and a present-but-wrong token is rejected with 401.
 func TestTokenTolerated(t *testing.T) {
 	const token = "correct-token"
-	for _, path := range []string{"/v1/logs", "/v1/metrics"} {
+	for _, path := range []string{"/v1/logs", "/v1/metrics", "/v1/traces"} {
 		t.Run(path, func(t *testing.T) {
 			var called bool
 			handler := func(map[string]any) (int, int) { called = true; return 1, 0 }
-			s := startTest(t, Config{Token: token, Handler: handler, MetricsHandler: handler})
+			s := startTest(t, Config{
+				Token: token, Handler: handler, MetricsHandler: handler, TracesHandler: handler,
+			})
 
 			cases := []struct {
 				name       string

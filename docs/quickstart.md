@@ -68,7 +68,8 @@ the default automatically migrate that exact stored URL to the dedicated
 
 ## 3. Configure your agents
 
-`setup` detects Claude Code and Codex and adds the OTEL settings that point them
+`setup` detects Claude Code, Codex, and GitHub Copilot CLI and adds the OTEL
+settings that point them
 at the local collector. It only adds missing keys, preserves every existing
 value, and backs up each file it touches with a timestamped copy first. A second
 run is a no-op.
@@ -106,15 +107,36 @@ future release that requires it.
 
 Note `log_user_prompt = false`: Codex never sends prompt text to the collector.
 
+Copilot CLI reads its OTEL settings only from the environment and has no
+settings-file equivalent, so `setup` adds a marked block to your shell rc file
+(`$ZDOTDIR/.zshrc` or `~/.zshrc` for zsh, `~/.bash_profile` on macOS or
+`~/.bashrc` for bash; override with `BURNDOWN_SHELL_RC`). The block wraps
+`copilot` and `gh copilot` so only Copilot sees these values:
+
+| Variable | Value |
+|----------|-------|
+| `COPILOT_OTEL_ENABLED` | `true` |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://127.0.0.1:8765` |
+| `OTEL_EXPORTER_OTLP_PROTOCOL` | `http/json` |
+| `OTEL_EXPORTER_OTLP_HEADERS` | `X-Burndown-Token=<generated per-installation token>` |
+
+The variables are deliberately not exported shell-wide: that would point every
+OTel-instrumented program you run at the collector. Re-running `setup` rewrites
+the block in place (for example after a port change); delete everything
+between `# >>> burndown copilot >>>` and `# <<< burndown copilot <<<` to stop.
+Other shells (fish, nushell) are skipped with a warning. Copilot CLI 1.0.106 or
+later is required, since earlier releases refused plain-`http://` endpoints.
+
 Useful flags:
 
 - `--check` — dry run; prints pending changes and exits non-zero if any are pending.
-- `--claude` / `--codex` — configure a specific agent even if it was not detected.
-- `--all` — configure both agents regardless of detection.
+- `--claude` / `--codex` / `--copilot` — configure a specific agent even if it was not detected.
+- `--all` — configure every agent regardless of detection.
 - `--port <port>` — point agents at a non-default receiver port.
 - `--yes` — skip the confirmation prompt.
 
-Restart Claude Code and Codex afterward so they pick up the new settings. If the
+Restart Claude Code and Codex, and open a new terminal for Copilot CLI,
+afterward so they pick up the new settings. If the
 collector daemon is already running as the managed service, `setup` restarts it
 automatically so it picks up the new token; otherwise it prints a reminder to
 restart it yourself.

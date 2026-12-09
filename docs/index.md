@@ -1,7 +1,8 @@
 # burndown-cli
 
 Local telemetry collector for coding agents. It runs on your machine, receives
-OTLP telemetry from Claude Code and Codex on `127.0.0.1:8765`, keeps only
+OTLP telemetry from Claude Code, Codex, and GitHub Copilot CLI on
+`127.0.0.1:8765`, keeps only
 metadata, and uploads that metadata to the Agent Burn Down backend at
 `collector.agentburndown.com`.
 
@@ -43,7 +44,7 @@ cp bin/burndown-cli /usr/local/bin/
 |---------|---------|
 | `login` | Register this machine with a collector key and save credentials |
 | `register` | Re-register this machine and refresh collector id and policy |
-| `setup` | Configure Claude Code and Codex to export telemetry to the collector |
+| `setup` | Configure Claude Code, Codex, and Copilot CLI to export telemetry to the collector |
 | `serve` | Run the collector daemon (receiver, normalize, filter, queue, upload) |
 | `service` | Manage the background service (`install`, `start`, `status`, `stop`, `uninstall`) |
 | `status` | Show daemon state, counters, and configuration |
