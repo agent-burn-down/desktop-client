@@ -263,7 +263,8 @@ func (d *Doctor) checkService() Result {
 	}
 }
 
-// checkAgents inspects Claude Code and Codex OTEL configuration, reusing the
+// checkAgents inspects Claude Code, Codex, and Copilot CLI OTEL configuration,
+// reusing the
 // setup planner. A detected-but-misconfigured agent fails; no agent detected
 // warns; correctly configured agents pass.
 //
@@ -280,6 +281,7 @@ func checkAgents(port int, cfg *config.Config, cfgErr error) Result {
 	inspected := []agentCheck{
 		inspectAgent("Claude Code", setup.DetectClaude, planClaude(port, token)),
 		inspectAgent("Codex", setup.DetectCodex, planCodex(port, token)),
+		inspectAgent("Copilot CLI", setup.DetectCopilot, planCopilot(port, token)),
 	}
 	var misconfig, configured []string
 	anyDetected := false
@@ -298,8 +300,8 @@ func checkAgents(port int, cfg *config.Config, cfgErr error) Result {
 	case len(misconfig) > 0:
 		return fail("agents", strings.Join(misconfig, "; "), "run `burndown-cli setup`")
 	case !anyDetected:
-		return warn("agents", "no supported agent detected (Claude Code, Codex)",
-			"install Claude Code or Codex, then run `burndown-cli setup`")
+		return warn("agents", "no supported agent detected (Claude Code, Codex, Copilot CLI)",
+			"install Claude Code, Codex, or Copilot CLI, then run `burndown-cli setup`")
 	default:
 		return pass("agents", "OTEL configured: "+strings.Join(configured, ", "))
 	}
@@ -322,6 +324,10 @@ func planClaude(port int, token string) func() (emptier, error) {
 
 func planCodex(port int, token string) func() (emptier, error) {
 	return func() (emptier, error) { return setup.PlanCodex(port, token) }
+}
+
+func planCopilot(port int, token string) func() (emptier, error) {
+	return func() (emptier, error) { return setup.PlanCopilot(port, token) }
 }
 
 // inspectAgent detects an agent and, when present, computes whether its OTEL

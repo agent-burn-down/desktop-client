@@ -12,7 +12,8 @@ import (
 	"github.com/agent-burn-down/desktop-client/internal/setup"
 )
 
-// setupDirs points both agent config directories, and the collector config
+// setupDirs points every agent config directory, the shell rc file the
+// Copilot block lands in, and the collector config
 // directory (which now holds the generated receiver token), at fresh temp
 // dirs so tests never touch the developer's real ~/.burndown.
 //
@@ -26,6 +27,8 @@ func setupDirs(t *testing.T) (claudeDir, codexDir string) {
 	codexDir = t.TempDir()
 	t.Setenv(setup.EnvClaudeDir, claudeDir)
 	t.Setenv(setup.EnvCodexDir, codexDir)
+	t.Setenv(setup.EnvCopilotDir, t.TempDir())
+	t.Setenv(setup.EnvShellRC, filepath.Join(t.TempDir(), ".zshrc"))
 	t.Setenv(config.EnvConfigDir, t.TempDir())
 	stubPlatformService(t, &fakeSetupService{status: platform.Status{State: platform.StateNotInstalled}})
 	return claudeDir, codexDir
@@ -166,6 +169,8 @@ func TestSetupNotDetectedIsHonest(t *testing.T) {
 	// Non-existent dirs and empty PATH: neither agent is detected.
 	t.Setenv(setup.EnvClaudeDir, filepath.Join(t.TempDir(), "nope"))
 	t.Setenv(setup.EnvCodexDir, filepath.Join(t.TempDir(), "nope"))
+	t.Setenv(setup.EnvCopilotDir, filepath.Join(t.TempDir(), "nope"))
+	t.Setenv(setup.EnvShellRC, filepath.Join(t.TempDir(), ".zshrc"))
 	t.Setenv(config.EnvConfigDir, t.TempDir())
 	t.Setenv("PATH", "")
 
@@ -193,5 +198,54 @@ func TestSetupTargetsPersistedReceiverPort(t *testing.T) {
 	}
 	if !strings.Contains(string(settings), "localhost:8766") {
 		t.Errorf("settings.json does not target the persisted port 8766: %s", settings)
+	}
+}
+
+// TestSetupCopilotWritesShellBlockOnce proves --copilot writes the managed rc
+// block with the persisted port and a real token, and a rerun is a no-op.
+func TestSetupCopilotWritesShellBlockOnce(t *testing.T) {
+	setupDirs(t)
+	rc := os.Getenv(setup.EnvShellRC)
+
+	out, err := runCmd(t, "setup", "--copilot", "--yes")
+	if err != nil {
+		t.Fatalf("setup apply: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "Copilot CLI: updated") {
+		t.Errorf("expected Copilot CLI to be updated, got: %q", out)
+	}
+	data, err := os.ReadFile(rc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	if !strings.Contains(text, "OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:8765") ||
+		!strings.Contains(text, "X-Burndown-Token=") ||
+		strings.Contains(out, "X-Burndown-Token=") {
+		t.Fatalf("rc block wrong or token echoed to output:\n%s\n---\n%s", text, out)
+	}
+
+	out, err = runCmd(t, "setup", "--copilot", "--check")
+	if err != nil || !strings.Contains(out, "Copilot CLI: up to date") {
+		t.Fatalf("rerun should be a no-op, got err=%v out=%q", err, out)
+	}
+}
+
+// TestSetupCopilotUnsupportedShellSkipsWithoutFailing proves a fish user's
+// setup still configures the other agents and only warns about Copilot.
+func TestSetupCopilotUnsupportedShellSkipsWithoutFailing(t *testing.T) {
+	claudeDir, _ := setupDirs(t)
+	t.Setenv(setup.EnvShellRC, "")
+	t.Setenv("SHELL", "/usr/local/bin/fish")
+
+	out, err := runCmd(t, "setup", "--all", "--yes")
+	if err != nil {
+		t.Fatalf("unsupported shell must not fail setup: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "Copilot CLI: skipped") {
+		t.Errorf("expected a Copilot skip warning, got: %q", out)
+	}
+	if _, err := os.Stat(filepath.Join(claudeDir, "settings.json")); err != nil {
+		t.Errorf("Claude Code should still be configured: %v", err)
 	}
 }

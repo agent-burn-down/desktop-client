@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -376,6 +377,7 @@ func TestCheckAgents(t *testing.T) {
 	}
 	t.Setenv("BURNDOWN_CLAUDE_DIR", claudeDir)
 	t.Setenv("BURNDOWN_CODEX_DIR", codexDir)
+	t.Setenv("BURNDOWN_COPILOT_DIR", filepath.Join(t.TempDir(), "no-copilot"))
 	r := checkAgents(8765, nil, os.ErrNotExist)
 	if r.Status != Fail || r.Hint == "" {
 		t.Errorf("misconfigured agents should fail with hint: %+v", r)
@@ -391,6 +393,7 @@ func TestCheckAgentsAcceptsSetupWriterOutput(t *testing.T) {
 	codexDir := t.TempDir()
 	missingClaudeDir := filepath.Join(t.TempDir(), "does-not-exist")
 	t.Setenv("BURNDOWN_CODEX_DIR", codexDir)
+	t.Setenv("BURNDOWN_COPILOT_DIR", filepath.Join(t.TempDir(), "no-copilot"))
 	t.Setenv("BURNDOWN_CLAUDE_DIR", missingClaudeDir)
 	t.Setenv("PATH", "")
 
@@ -419,6 +422,7 @@ func TestCheckAgentsTokenMismatchFails(t *testing.T) {
 	codexDir := t.TempDir()
 	missingClaudeDir := filepath.Join(t.TempDir(), "does-not-exist")
 	t.Setenv("BURNDOWN_CODEX_DIR", codexDir)
+	t.Setenv("BURNDOWN_COPILOT_DIR", filepath.Join(t.TempDir(), "no-copilot"))
 	t.Setenv("BURNDOWN_CLAUDE_DIR", missingClaudeDir)
 	t.Setenv("PATH", "")
 
@@ -443,9 +447,41 @@ func TestCheckAgentsNoneDetected(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "does-not-exist")
 	t.Setenv("BURNDOWN_CLAUDE_DIR", missing)
 	t.Setenv("BURNDOWN_CODEX_DIR", missing)
+	t.Setenv("BURNDOWN_COPILOT_DIR", filepath.Join(t.TempDir(), "no-copilot"))
 	t.Setenv("PATH", "")
 	r := checkAgents(8765, nil, os.ErrNotExist)
 	if r.Status != Warn || r.Hint == "" {
 		t.Errorf("no agents should warn with hint: %+v", r)
+	}
+}
+
+// TestCheckAgentsCopilot proves doctor accepts exactly the rc block setup
+// writes and fails once the token in config.json drifts from it.
+func TestCheckAgentsCopilot(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "does-not-exist")
+	t.Setenv("BURNDOWN_CLAUDE_DIR", missing)
+	t.Setenv("BURNDOWN_CODEX_DIR", missing)
+	t.Setenv("BURNDOWN_COPILOT_DIR", t.TempDir())
+	t.Setenv("BURNDOWN_SHELL_RC", filepath.Join(t.TempDir(), ".zshrc"))
+	t.Setenv("PATH", "")
+
+	const port = 8765
+	cfg := &config.Config{ReceiverToken: "copilot-token"}
+	if r := checkAgents(port, cfg, nil); r.Status != Fail {
+		t.Errorf("detected Copilot without the rc block should fail: %+v", r)
+	}
+	plan, err := setup.PlanCopilot(port, cfg.ReceiverToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := plan.Apply(); err != nil {
+		t.Fatal(err)
+	}
+	if r := checkAgents(port, cfg, nil); r.Status != Pass || !strings.Contains(r.Detail, "Copilot CLI") {
+		t.Errorf("doctor should accept setup's own rc block: %+v", r)
+	}
+	cfg.ReceiverToken = "rotated"
+	if r := checkAgents(port, cfg, nil); r.Status != Fail {
+		t.Errorf("token drift should fail: %+v", r)
 	}
 }

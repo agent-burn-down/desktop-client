@@ -1,5 +1,5 @@
 // Package receiver implements the local OTLP/HTTP JSON server that local agents
-// (Claude Code, Codex) post telemetry to. It binds loopback only, rejects
+// (Claude Code, Codex, Copilot CLI) post telemetry to. It binds loopback only, rejects
 // cross-origin and off-host callers, and otherwise always answers 200 so an
 // agent never observes collector failure and never retries.
 package receiver
@@ -48,12 +48,15 @@ type Config struct {
 	Handler LogHandler
 	// MetricsHandler receives decoded /v1/metrics payloads.
 	MetricsHandler LogHandler
+	// TracesHandler receives decoded /v1/traces payloads (Copilot CLI exports
+	// traces rather than logs).
+	TracesHandler LogHandler
 	// Counters, if set, contributes extra counters to /healthz.
 	Counters CountersFunc
 	// Logger receives recovered handler panics. Defaults to slog.Default().
 	Logger *slog.Logger
-	// Token, if set, is the per-installation secret POST /v1/logs and
-	// /v1/metrics may present via TokenHeader. This is tolerate-phase only: a
+	// Token, if set, is the per-installation secret POST /v1/logs,
+	// /v1/metrics, and /v1/traces may present via TokenHeader. This is tolerate-phase only: a
 	// request with no token is still accepted (and counted, via /healthz's
 	// "token_missing"); only a token that is present and wrong is rejected.
 	// Empty Token (an install that has not run `setup` since this field was
@@ -66,6 +69,7 @@ type Server struct {
 	addr           string
 	handler        LogHandler
 	metricsHandler LogHandler
+	tracesHandler  LogHandler
 	counters       CountersFunc
 	logger         *slog.Logger
 	token          string
@@ -74,6 +78,7 @@ type Server struct {
 
 	logsReceived    atomic.Int64
 	metricsReceived atomic.Int64
+	tracesReceived  atomic.Int64
 	tokenMissing    atomic.Int64
 }
 
@@ -98,6 +103,7 @@ func New(cfg Config) (*Server, error) {
 		addr:           net.JoinHostPort(host, fmt.Sprintf("%d", port)),
 		handler:        cfg.Handler,
 		metricsHandler: cfg.MetricsHandler,
+		tracesHandler:  cfg.TracesHandler,
 		counters:       cfg.Counters,
 		logger:         logger,
 		token:          cfg.Token,
@@ -165,27 +171,43 @@ func (s *Server) Shutdown(ctx context.Context) error {
 }
 
 // ServeHTTP guards every request against cross-origin and off-host callers
-// before routing the three supported endpoints; all other paths yield 404.
+// before routing the four supported endpoints; all other paths yield 404.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if s.reject(w, r) {
 		return
 	}
-	switch {
-	case r.Method == http.MethodPost && r.URL.Path == "/v1/logs":
-		s.handleLogs(w, r)
-	case r.Method == http.MethodPost && r.URL.Path == "/v1/metrics":
-		s.handleMetrics(w, r)
-	case r.Method == http.MethodGet && r.URL.Path == "/healthz":
+	if r.Method == http.MethodGet && r.URL.Path == "/healthz" {
 		s.handleHealth(w)
+		return
+	}
+	if r.Method == http.MethodPost {
+		if handler, received, ok := s.signalRoute(r.URL.Path); ok {
+			s.handleSignal(w, r, received, handler)
+			return
+		}
+	}
+	writeJSON(w, http.StatusNotFound, map[string]any{"error": "unknown path"})
+}
+
+// signalRoute maps an OTLP signal path to its pipeline handler and the
+// counter that records requests to it.
+func (s *Server) signalRoute(path string) (LogHandler, *atomic.Int64, bool) {
+	switch path {
+	case "/v1/logs":
+		return s.handler, &s.logsReceived, true
+	case "/v1/metrics":
+		return s.metricsHandler, &s.metricsReceived, true
+	case "/v1/traces":
+		return s.tracesHandler, &s.tracesReceived, true
 	default:
-		writeJSON(w, http.StatusNotFound, map[string]any{"error": "unknown path"})
+		return nil, nil, false
 	}
 }
 
 // reject answers and reports true when r fails a cross-origin, host,
 // content-type, or token guard; ServeHTTP must stop routing when it does.
 //
-// Only POST bodies (the /v1/logs and /v1/metrics writes) are required to
+// Only POST bodies (the /v1/logs, /v1/metrics, and /v1/traces writes) are required to
 // declare Content-Type: application/json — this is what forces a CORS
 // preflight for a browser-driven write, the actual attack surface. GET
 // /healthz carries no body, so requiring a Content-Type or a token on it
@@ -257,19 +279,6 @@ func isJSONContentType(ct string) bool {
 	return err == nil && mediaType == "application/json"
 }
 
-// handleLogs decodes the body and hands it to the pipeline handler, always
-// answering 200 unless the handler panics.
-func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request) {
-	s.logsReceived.Add(1)
-	payload := decodeBody(w, r)
-	accepted, dropped, panicked := s.invoke(s.handler, payload)
-	if panicked {
-		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "internal error"})
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"accepted": accepted, "dropped": dropped})
-}
-
 // invoke calls handler, recovering from panics so the process never crashes.
 // A recovered panic is logged locally and never echoed to the caller; a nil
 // handler (no pipeline wired) reports zero accepted/dropped.
@@ -289,12 +298,15 @@ func (s *Server) invoke(
 	return accepted, dropped, false
 }
 
-// handleMetrics decodes the body and hands it to the metrics pipeline handler,
-// always answering 200 unless the handler panics.
-func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
-	s.metricsReceived.Add(1)
+// handleSignal decodes the body of a /v1/logs, /v1/metrics, or /v1/traces
+// request and hands it to that signal's pipeline handler, always answering 200
+// unless the handler panics.
+func (s *Server) handleSignal(
+	w http.ResponseWriter, r *http.Request, received *atomic.Int64, handler LogHandler,
+) {
+	received.Add(1)
 	payload := decodeBody(w, r)
-	accepted, dropped, panicked := s.invoke(s.metricsHandler, payload)
+	accepted, dropped, panicked := s.invoke(handler, payload)
 	if panicked {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "internal error"})
 		return
@@ -307,6 +319,7 @@ func (s *Server) handleHealth(w http.ResponseWriter) {
 	counters := map[string]int64{
 		"logs_received":    s.logsReceived.Load(),
 		"metrics_received": s.metricsReceived.Load(),
+		"traces_received":  s.tracesReceived.Load(),
 		"token_missing":    s.tokenMissing.Load(),
 	}
 	if s.counters != nil {

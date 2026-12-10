@@ -29,6 +29,36 @@ Every uploaded event is built from a fixed allowlist. The normalizer copies thes
 | `repo` | Privacy-safe repository or project-directory name |
 | `error_message` | Error string, truncated to 2 KB |
 
+## GitHub Copilot CLI
+
+Copilot CLI exports OpenTelemetry traces rather than log records. The collector
+reads only these span attributes into the allowlisted fields above:
+
+| Span | Attribute | Field |
+|------|-----------|-------|
+| `chat` | `gen_ai.response.model` (else `gen_ai.request.model`) | `model` |
+| `chat` | `gen_ai.usage.input_tokens` / `output_tokens` | `input_tokens` / `output_tokens` |
+| `chat` | `gen_ai.usage.cache_read.input_tokens` / `cache_write.input_tokens` | `cache_read_tokens` / `cache_create_tokens` |
+| `chat`, `invoke_agent` | `gen_ai.conversation.id` | `session_id` |
+| `execute_tool` | `gen_ai.tool.name` | `tool_name` |
+| any | `error.type` (a short label) | `error_message` |
+| span event `github.copilot.skill.invoked` | `github.copilot.skill.name` | `skill_name` |
+
+Span timings supply `timestamp` and `tool_duration_ms`. The span status message
+is never read, because it is free text that can echo tool output; a failed span
+without an `error.type` is reported as `error`. `github.copilot.cost` is a
+billing multiplier rather than a dollar amount, so it is not mapped to
+`cost_usd`. Spans whose instrumentation scope is not `github.copilot` and whose
+service is not `github-copilot` are dropped, so another program's traces are
+never attributed to Copilot.
+
+Copilot only records message content when `OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT`
+(or the legacy `..._CAPTURE_MESSAGE_CONTENT`) is enabled, and `setup` never
+enables it. Even if you enable it yourself, `gen_ai.input.messages`,
+`gen_ai.output.messages`, `gen_ai.system_instructions`, and
+`gen_ai.tool.call.arguments`/`result` are not on the allowlist and are never
+copied.
+
 ## What never leaves the machine
 
 No prompt text, no completion text, no tool call arguments or results, and no
@@ -97,6 +127,7 @@ retention window is configurable via `retention_days` in
 | `~/.burndown/config.json` | api url, machine, policy, per-installation receiver token, collector key (only when no OS keychain backend is usable) | `0600` |
 | `~/.burndown/queue.db` | Queued and recently uploaded events | default |
 | `~/.burndown/logs/` | Service stdout and stderr | default |
+| `~/.zshrc` or `~/.bash_profile` (Copilot CLI only) | Managed `# >>> burndown copilot >>>` block holding the loopback endpoint and per-installation receiver token | unchanged from the existing file |
 
 The config directory itself is created with mode `0700`.
 
