@@ -49,13 +49,19 @@ expired before registration completed; run `burndown-cli login` again.
 ```
 burndown-cli setup --claude
 burndown-cli setup --codex
+burndown-cli setup --copilot
 burndown-cli setup --all
 ```
 
 ## No data in the dashboard or stats
 
 1. Confirm you restarted Claude Code and Codex after running `setup`; they read
-   the OTEL settings at startup.
+   the OTEL settings at startup. For Copilot CLI, open a new terminal (or
+   `source` your rc file) and confirm `type gh` reports a shell function; if it
+   shows the plain binary, the managed block is not loaded. Copilot CLI must be
+   1.0.106 or later; earlier releases silently refuse `http://` endpoints.
+   `/healthz`'s `traces_received` counter (`burndown-cli status`) climbs once
+   Copilot is exporting.
 2. Check counters:
 
    ```
@@ -91,6 +97,12 @@ dropping telemetry. Historical repair is deliberately out of scope for the
 client: it must be performed as a separate, auditable backend migration using
 the original event timestamps and session IDs, rather than mutating local queue
 history.
+
+## Copilot CLI sessions show an unknown project
+
+Copilot CLI's telemetry carries no working directory or repository, so the
+collector has nothing to resolve a project from. Run `serve --repo <name>` to
+stamp a fixed project on all events if you work in a single repository.
 
 ## Logs
 

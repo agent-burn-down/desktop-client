@@ -4,6 +4,23 @@ All notable changes to `burndown-cli` are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- GitHub Copilot CLI support. The receiver accepts OTLP/HTTP JSON traces at
+  `/v1/traces`; Copilot's `chat` spans become `copilot.api_request` events
+  (model, input/output/cache tokens), `execute_tool` spans become
+  `copilot.tool_result` events (tool name, success, duration), and the session
+  shutdown and skill-invoked span events become `copilot.session.end` and
+  `copilot.skill_invoked`. Spans from any other instrumentation scope are
+  dropped, and no captured message content is ever read. `/healthz` reports a
+  `traces_received` counter.
+- `setup --copilot` (included in `--all` and detection via `~/.copilot` or
+  `$COPILOT_HOME`) writes a managed `# >>> burndown copilot >>>` block to the
+  zsh or bash rc file that wraps `copilot` and `gh copilot` with the collector
+  endpoint and token, since Copilot reads OTEL settings only from its
+  environment. Other shells are skipped with a warning. `doctor` checks the
+  block alongside the Claude Code and Codex settings.
+
 ### Changed
 
 - Releases publish from CI: pushing a `v*` tag runs `make test` and then
