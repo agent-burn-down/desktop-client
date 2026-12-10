@@ -4,6 +4,8 @@ All notable changes to `burndown-cli` are documented here.
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-09
+
 ### Added
 
 - GitHub Copilot CLI support. The receiver accepts OTLP/HTTP JSON traces at
