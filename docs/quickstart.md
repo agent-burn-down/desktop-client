@@ -11,6 +11,9 @@ verifies its published checksum, and installs the CLI:
 curl -fsSL https://github.com/agent-burn-down/desktop-client/releases/latest/download/install.sh | sh
 ```
 
+Run the same command to upgrade. If the collector service is loaded, the
+installer restarts it on the new version.
+
 The binary is not notarized yet (issue #14); fetching it with `curl` avoids
 Gatekeeper quarantine. To build from source instead (requires Go 1.26 or newer):
 
