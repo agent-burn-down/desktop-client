@@ -4,6 +4,8 @@ All notable changes to `burndown-cli` are documented here.
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-22
+
 ### Fixed
 
 - Records whose OTLP `timeUnixNano` is `0` ("unknown") are no longer dated
