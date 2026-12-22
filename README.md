@@ -65,6 +65,9 @@ published checksum, and installs the CLI into the standard binary directory:
 curl -fsSL https://github.com/agent-burn-down/desktop-client/releases/latest/download/install.sh | sh
 ```
 
+Run the same command to upgrade. If the collector service is loaded, the
+installer restarts it on the new version.
+
 Set `BURNDOWN_INSTALL_DIR` to choose another writable destination.
 
 The binary is not notarized yet (issue #14). Fetching it with `curl` as shown

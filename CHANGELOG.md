@@ -20,6 +20,11 @@ All notable changes to `burndown-cli` are documented here.
 - `service install` over a running service waits for the old process to exit
   instead of failing with a launchd bootstrap error. `service stop` and
   `service uninstall` also return only once it has exited (#91).
+- `install.sh` reloads the collector service when it is loaded, so an upgrade
+  takes effect immediately instead of leaving the old version running (#92).
+- `service install` and `service start` wait up to 30 seconds for the collector
+  to answer, and fail with a hint if it does not, instead of reporting success
+  as soon as launchd accepts the job (#92).
 
 ## [0.10.0] - 2026-12-09
 

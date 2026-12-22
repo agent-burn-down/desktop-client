@@ -1,10 +1,28 @@
 package main
 
 import (
+	"context"
+	"fmt"
+	"time"
+
 	"github.com/spf13/cobra"
 
 	"github.com/agent-burn-down/desktop-client/internal/platform"
+	"github.com/agent-burn-down/desktop-client/internal/receiver"
 )
+
+// Collector startup wait; variables so tests need not wait in real time. The
+// timeout leaves room for launchd to retry a failed launch, which it throttles
+// to one attempt every 10 seconds.
+var (
+	collectorStartTimeout = 30 * time.Second
+	collectorStartPoll    = 250 * time.Millisecond
+)
+
+// servicePort is where the service listens: its plist runs `serve` without
+// --port, whatever port a manual `serve` last saved in config. A variable so
+// tests can point it at a fake collector.
+var servicePort = receiver.DefaultPort
 
 // newServiceCmd builds the `service` command group for managing the collector
 // as an OS background service (launchd on macOS).
@@ -39,7 +57,7 @@ func serviceAction(
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			svc, err := platform.New()
+			svc, err := newPlatformService()
 			if err != nil {
 				return err
 			}
@@ -52,8 +70,34 @@ func svcInstall(cmd *cobra.Command, svc platform.Service) error {
 	if err := svc.Install(); err != nil {
 		return err
 	}
+	if err := waitForCollector(cmd.Context(), svc); err != nil {
+		return err
+	}
 	outln(cmd.OutOrStdout(), "Service installed and loaded.")
 	return printStatus(cmd, svc)
+}
+
+// waitForCollector blocks until the collector answers /healthz. launchd accepts
+// a job before its process is known to run, so a loaded service is not proof
+// that anything is being collected. It also requires the job to be running,
+// because a `serve` started by hand could be the one answering.
+func waitForCollector(ctx context.Context, svc platform.Service) error {
+	ctx, cancel := context.WithTimeout(ctx, collectorStartTimeout)
+	defer cancel()
+	for {
+		if _, err := probeHealthz(ctx, servicePort); err == nil {
+			if status, err := svc.Status(); err == nil && status.State == platform.StateRunning {
+				return nil
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("service loaded, but its collector is not running and answering on "+
+				"127.0.0.1:%d after %s; run `burndown-cli doctor`",
+				servicePort, collectorStartTimeout)
+		case <-time.After(collectorStartPoll):
+		}
+	}
 }
 
 func svcUninstall(cmd *cobra.Command, svc platform.Service) error {
@@ -74,6 +118,9 @@ func svcUninstall(cmd *cobra.Command, svc platform.Service) error {
 
 func svcStart(cmd *cobra.Command, svc platform.Service) error {
 	if err := svc.Start(); err != nil {
+		return err
+	}
+	if err := waitForCollector(cmd.Context(), svc); err != nil {
 		return err
 	}
 	outln(cmd.OutOrStdout(), "Service started.")
