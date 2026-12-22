@@ -170,12 +170,14 @@ func cacheReadAliases(attrs map[string]any) []any {
 }
 
 // eventTimestamp derives the event timestamp, falling back through
-// event.timestamp, timestamp, timeUnixNano, and finally the current time.
+// event.timestamp, timestamp, timeUnixNano, observedTimeUnixNano, and finally
+// the current time.
 func eventTimestamp(attrs, record map[string]any) *string {
 	v := pyOr(
 		attrs["event.timestamp"],
 		attrs["timestamp"],
 		nanoToIso(record["timeUnixNano"]),
+		nanoToIso(record["observedTimeUnixNano"]),
 		nowISO(),
 	)
 	if s := asString(v); s != nil {
