@@ -10,6 +10,9 @@ All notable changes to `burndown-cli` are documented here.
   1970-01-01. Events fall back to `observedTimeUnixNano` and then the current
   time; metrics use the current time, and spans fall back to their start time
   first. A span with no start time reports no duration (#89).
+- Codex events named after a source location (`event otel/src/provider.rs:583`)
+  are reported as `codex.unnamed_event`, so they count toward Codex instead of
+  creating a new source for each location (#90).
 
 ## [0.10.0] - 2026-12-09
 
