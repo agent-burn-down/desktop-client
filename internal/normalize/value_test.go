@@ -80,6 +80,21 @@ func TestFirstAttrKeepsZeroAndFalse(t *testing.T) {
 	}
 }
 
+func TestNormalizeEventNameCallsites(t *testing.T) {
+	tests := map[string]string{
+		"event otel/src/auth_storage.rs:101":  "codex.unnamed_event",
+		"event /build/my src/provider.rs:583": "codex.unnamed_event",
+		"event otel/src/provider.rs":          "event otel/src/provider.rs",
+		"codex.event":                         "codex.event",
+		"event":                               "claude_code.event",
+	}
+	for in, want := range tests {
+		if got := normalizeEventName(in); got == nil || *got != want {
+			t.Errorf("normalizeEventName(%q) = %v, want %q", in, got, want)
+		}
+	}
+}
+
 func TestNormalizeEventNameEdge(t *testing.T) {
 	if normalizeEventName("codex.") != nil {
 		t.Fatal("codex. with empty suffix should drop")

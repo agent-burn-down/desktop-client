@@ -1,6 +1,7 @@
 package normalize
 
 import (
+	"regexp"
 	"strconv"
 	"strings"
 	"unicode"
@@ -193,14 +194,26 @@ func eventTimestamp(attrs, record map[string]any) *string {
 // Claude Code.
 const claudeNamespace = "claude_code."
 
+// callsiteEventName replaces Codex event names that are only a source location.
+const callsiteEventName = "codex.unnamed_event"
+
+// callsiteNameRe matches the default name Rust's tracing library gives an event
+// that has none, such as "event otel/src/provider.rs:583". The "." in the file
+// name would otherwise be taken for an agent namespace.
+var callsiteNameRe = regexp.MustCompile(`^event .+\.rs:\d+$`)
+
 // normalizeEventName preserves agent namespaces such as "codex." and adds the
 // "claude_code." namespace to Claude Code's bare event names (which arrive
-// unprefixed) so the hosted rollup store can derive the correct source. Empty
-// or non-string names are dropped by returning nil.
+// unprefixed) so the hosted rollup store can derive the correct source. Rust
+// callsite names become callsiteEventName. Empty or non-string names are
+// dropped by returning nil.
 func normalizeEventName(v any) *string {
 	s, ok := v.(string)
 	if !ok || s == "" || s == "codex." {
 		return nil
+	}
+	if callsiteNameRe.MatchString(s) {
+		s = callsiteEventName
 	}
 	if !strings.Contains(s, ".") {
 		s = claudeNamespace + s
