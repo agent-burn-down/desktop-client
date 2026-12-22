@@ -76,4 +76,16 @@ fi
 
 printf '\nInstalled %s\n' "$install_dir/burndown-cli"
 "$install_dir/burndown-cli" --version
-printf '\nNext: run burndown-cli login\n'
+
+# On an upgrade the old collector keeps running until its service is reloaded.
+if launchctl print "gui/$(id -u)/com.agentburndown.collector" >/dev/null 2>&1; then
+  printf '\nRestarting the collector service...\n'
+  if ! "$install_dir/burndown-cli" service install; then
+    printf 'burndown-cli is installed, but the collector service did not restart.\n' >&2
+    exit 1
+  fi
+elif [ -f "$HOME/Library/LaunchAgents/com.agentburndown.collector.plist" ]; then
+  printf '\nThe collector service is installed but stopped. To start it: burndown-cli service install\n'
+else
+  printf '\nNext: run burndown-cli login\n'
+fi
