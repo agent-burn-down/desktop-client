@@ -13,6 +13,13 @@ All notable changes to `burndown-cli` are documented here.
 - Codex events named after a source location (`event otel/src/provider.rs:583`)
   are reported as `codex.unnamed_event`, so they count toward Codex instead of
   creating a new source for each location (#90).
+- Stopping or restarting the background service lets the collector finish its
+  shutdown upload. The launchd plist now sets `ExitTimeOut` to 20 seconds;
+  launchd's 5-second default killed the process partway through. Existing
+  installs pick this up from `burndown-cli service install` (#91).
+- `service install` over a running service waits for the old process to exit
+  instead of failing with a launchd bootstrap error. `service stop` and
+  `service uninstall` also return only once it has exited (#91).
 
 ## [0.10.0] - 2026-12-09
 

@@ -18,6 +18,11 @@ type plistParams struct {
 	StderrPath string
 }
 
+// exitTimeoutSeconds is how long launchd waits after SIGTERM before SIGKILL.
+// It must exceed the daemon's full drain budget (daemon.drainTimeout plus
+// daemon.finalFlushTimeout, 15s); launchd's default of 5s cuts the drain short.
+const exitTimeoutSeconds = 20
+
 // renderPlist produces the launchd property list for the collector service.
 // RunAtLoad starts it on load/login; KeepAlive restarts it if it crashes.
 func renderPlist(p plistParams) []byte {
@@ -34,6 +39,7 @@ func renderPlist(p plistParams) []byte {
 	b.WriteString("\t</array>\n")
 	b.WriteString("\t<key>RunAtLoad</key>\n\t<true/>\n")
 	b.WriteString("\t<key>KeepAlive</key>\n\t<true/>\n")
+	fmt.Fprintf(&b, "\t<key>ExitTimeOut</key>\n\t<integer>%d</integer>\n", exitTimeoutSeconds)
 	writeStringEntry(&b, "StandardOutPath", p.StdoutPath)
 	writeStringEntry(&b, "StandardErrorPath", p.StderrPath)
 	b.WriteString("</dict>\n</plist>\n")

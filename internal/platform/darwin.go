@@ -6,12 +6,18 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 const (
 	launchAgentsDirPerm = 0o755
 	logDirPerm          = 0o700
 	plistFilePerm       = 0o644
+
+	// unloadTimeout outlasts exitTimeoutSeconds, after which launchd kills the
+	// old process and finishes unloading the job.
+	unloadTimeout      = (exitTimeoutSeconds + 5) * time.Second
+	unloadPollInterval = 200 * time.Millisecond
 )
 
 // darwinService manages the collector via a per-user launchd LaunchAgent. All
@@ -24,6 +30,7 @@ type darwinService struct {
 	stdoutPath string
 	stderrPath string
 	runner     commandRunner
+	sleep      func(time.Duration)
 }
 
 // newDarwinService resolves the current executable, user id, and config-derived
@@ -48,6 +55,7 @@ func newDarwinService() (*darwinService, error) {
 		stdoutPath: filepath.Join(logDir, "collector.out.log"),
 		stderrPath: filepath.Join(logDir, "collector.err.log"),
 		runner:     execRunner{},
+		sleep:      time.Sleep,
 	}, nil
 }
 
@@ -62,6 +70,9 @@ func (s *darwinService) Install() error {
 	}
 	if s.loaded() {
 		_, _ = s.runner.run("bootout", s.target())
+		if err := s.waitUnloaded(); err != nil {
+			return err
+		}
 	}
 	if out, err := s.runner.run("bootstrap", s.domain(), s.plistPath); err != nil {
 		return fmt.Errorf("launchctl bootstrap failed: %w: %s", err, out)
@@ -78,6 +89,9 @@ func (s *darwinService) Uninstall() error {
 	if s.loaded() {
 		if out, err := s.runner.run("bootout", s.target()); err != nil {
 			return fmt.Errorf("launchctl bootout failed: %w: %s", err, out)
+		}
+		if err := s.waitUnloaded(); err != nil {
+			return err
 		}
 	}
 	if err := os.Remove(s.plistPath); err != nil {
@@ -112,7 +126,7 @@ func (s *darwinService) Stop() error {
 	if out, err := s.runner.run("bootout", s.target()); err != nil {
 		return fmt.Errorf("launchctl bootout failed: %w: %s", err, out)
 	}
-	return nil
+	return s.waitUnloaded()
 }
 
 // Status reports the current lifecycle state, parsing `launchctl print` for a
@@ -132,6 +146,19 @@ func (s *darwinService) Status() (Status, error) {
 func (s *darwinService) loaded() bool {
 	_, err := s.runner.run("print", s.target())
 	return err == nil
+}
+
+// waitUnloaded blocks until launchd has dropped the job. bootout returns while
+// the old process is still draining, and a bootstrap in that window fails.
+func (s *darwinService) waitUnloaded() error {
+	for waited := time.Duration(0); waited < unloadTimeout; waited += unloadPollInterval {
+		if !s.loaded() {
+			return nil
+		}
+		s.sleep(unloadPollInterval)
+	}
+	return fmt.Errorf("the collector service did not stop within %s; "+
+		"try the command again", unloadTimeout)
 }
 
 // writePlist creates the LaunchAgents and log directories and writes the plist.

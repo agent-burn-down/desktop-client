@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestNewResolvesDarwinService(t *testing.T) {
@@ -42,6 +43,10 @@ type fakeRunner struct {
 	printOut string
 	printErr error
 	failOn   map[string]error
+	// unloadAfter is how many prints after a bootout still find the job, as
+	// launchd reports while the old process drains. Negative means forever.
+	unloadAfter int
+	bootedOut   bool
 }
 
 func (f *fakeRunner) run(args ...string) (string, error) {
@@ -52,6 +57,15 @@ func (f *fakeRunner) run(args ...string) (string, error) {
 	}
 	if err, ok := f.failOn[sub]; ok {
 		return "", err
+	}
+	if sub == "bootout" {
+		f.bootedOut = true
+	}
+	if sub == "print" && f.bootedOut {
+		if f.unloadAfter == 0 {
+			return "", errors.New("no such job")
+		}
+		f.unloadAfter--
 	}
 	if sub == "print" {
 		return f.printOut, f.printErr
@@ -77,6 +91,7 @@ func newTestService(t *testing.T, r commandRunner) *darwinService {
 		stdoutPath: filepath.Join(dir, "logs", "collector.out.log"),
 		stderrPath: filepath.Join(dir, "logs", "collector.err.log"),
 		runner:     r,
+		sleep:      func(time.Duration) {},
 	}
 }
 
@@ -107,13 +122,25 @@ func TestInstallWritesPlistAndBootstraps(t *testing.T) {
 }
 
 func TestInstallReplacesWhenAlreadyLoaded(t *testing.T) {
-	r := &fakeRunner{printOut: runningPrint} // loaded
+	r := &fakeRunner{printOut: runningPrint, unloadAfter: 2} // loaded, slow to drain
 	s := newTestService(t, r)
 	if err := s.Install(); err != nil {
 		t.Fatalf("Install: %v", err)
 	}
-	if got := r.subcommands(); !equalStrs(got, []string{"print", "bootout", "bootstrap"}) {
-		t.Errorf("calls = %v, want [print bootout bootstrap]", got)
+	want := []string{"print", "bootout", "print", "print", "print", "bootstrap"}
+	if got := r.subcommands(); !equalStrs(got, want) {
+		t.Errorf("calls = %v, want %v", got, want)
+	}
+}
+
+func TestInstallFailsWhenOldJobNeverUnloads(t *testing.T) {
+	r := &fakeRunner{printOut: runningPrint, unloadAfter: -1}
+	s := newTestService(t, r)
+	if err := s.Install(); err == nil {
+		t.Fatal("expected Install error when the old job stays loaded")
+	}
+	if containsStr(r.subcommands(), "bootstrap") {
+		t.Error("bootstrapped while the old job was still loaded")
 	}
 }
 
@@ -194,6 +221,33 @@ func TestStopBootsOut(t *testing.T) {
 	}
 	if !containsStr(r.subcommands(), "bootout") {
 		t.Errorf("Stop did not bootout: %v", r.subcommands())
+	}
+}
+
+func TestStopAndUninstallWaitForUnload(t *testing.T) {
+	actions := map[string]func(*darwinService) error{
+		"stop":      (*darwinService).Stop,
+		"uninstall": (*darwinService).Uninstall,
+	}
+	for name, action := range actions {
+		t.Run(name, func(t *testing.T) {
+			r := &fakeRunner{printOut: runningPrint, unloadAfter: 2}
+			s := newTestService(t, r)
+			writePlaceholderPlist(t, s)
+			if err := action(s); err != nil {
+				t.Fatal(err)
+			}
+			if s.loaded() || r.unloadAfter != 0 {
+				t.Error("returned while the job was still loaded")
+			}
+		})
+		t.Run(name+" timeout", func(t *testing.T) {
+			s := newTestService(t, &fakeRunner{printOut: runningPrint, unloadAfter: -1})
+			writePlaceholderPlist(t, s)
+			if err := action(s); err == nil {
+				t.Error("expected an error when the job never unloads")
+			}
+		})
 	}
 }
 
