@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/agent-burn-down/desktop-client/internal/api"
@@ -69,6 +70,46 @@ func TestNanoToIso(t *testing.T) {
 	}
 	if got := nanoToIso(nil); got != nil {
 		t.Fatalf("nanoToIso(nil) = %v, want nil", got)
+	}
+	for _, unset := range []any{"0", float64(0), "-1"} {
+		if got := nanoToIso(unset); got != nil {
+			t.Errorf("nanoToIso(%v) = %v, want nil", unset, got)
+		}
+	}
+}
+
+func TestEventTimestampFallsBackWhenTimeUnset(t *testing.T) {
+	const observed, observedISO = "1750000000000000000", "2025-06-15T15:06:40Z"
+	for name, record := range map[string]map[string]any{
+		"zero time":   {"timeUnixNano": "0", "observedTimeUnixNano": observed},
+		"absent time": {"observedTimeUnixNano": observed},
+	} {
+		assertStr(t, name, eventTimestamp(map[string]any{}, record), observedISO)
+	}
+	both := map[string]any{"timeUnixNano": "1700000000000000000", "observedTimeUnixNano": observed}
+	assertStr(t, "real time wins", eventTimestamp(map[string]any{}, both), "2023-11-14T22:13:20Z")
+
+	neither := map[string]any{"timeUnixNano": "0", "observedTimeUnixNano": "0"}
+	assertRecent(t, "event", eventTimestamp(map[string]any{}, neither))
+}
+
+func TestMetricAndSpanTimestampsUseNowWhenTimeUnset(t *testing.T) {
+	assertRecent(t, "metric", metricTimestamp(map[string]any{"timeUnixNano": "0"}))
+	assertRecent(t, "span", spanTimestamp(
+		map[string]any{"startTimeUnixNano": "0", "endTimeUnixNano": "0"}))
+}
+
+func assertRecent(t *testing.T, label string, got *string) {
+	t.Helper()
+	if got == nil {
+		t.Fatalf("%s timestamp is nil", label)
+	}
+	ts, err := time.Parse(time.RFC3339, *got)
+	if err != nil {
+		t.Fatalf("%s timestamp %q: %v", label, *got, err)
+	}
+	if age := time.Since(ts); age < -time.Minute || age > time.Minute {
+		t.Errorf("%s timestamp = %s, want the current time", label, *got)
 	}
 }
 

@@ -254,7 +254,7 @@ func spanTimestamp(span map[string]any) *string {
 func spanDurationMs(span map[string]any) *float64 {
 	start := intOrNil(span["startTimeUnixNano"])
 	end := intOrNil(span["endTimeUnixNano"])
-	if start == nil || end == nil || *end < *start {
+	if start == nil || end == nil || *start <= 0 || *end < *start {
 		return nil
 	}
 	ms := float64(*end-*start) / 1e6
