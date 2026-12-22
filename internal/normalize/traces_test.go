@@ -130,6 +130,13 @@ func TestNormalizeTraceBatchToolSessionResolvedWithinBatch(t *testing.T) {
 	}
 }
 
+func TestSpanDurationUnknownWhenStartUnset(t *testing.T) {
+	span := map[string]any{"startTimeUnixNano": "0", "endTimeUnixNano": "1765200003250000000"}
+	if got := spanDurationMs(span); got != nil {
+		t.Errorf("duration = %v, want nil when the start time is unset", *got)
+	}
+}
+
 func TestNormalizeTraceBatchToolFailure(t *testing.T) {
 	cases := map[string]map[string]any{
 		"error.type attribute": toolSpan("tr1", strAttr("error.type", "ToolTimeout")),

@@ -72,10 +72,11 @@ func attrsToMap(attrs any) map[string]any {
 }
 
 // nanoToIso converts a nanosecond Unix timestamp to an ISO-8601 UTC string
-// ending in "Z", truncated to whole seconds. Unparseable input yields nil.
+// ending in "Z", truncated to whole seconds. Unparseable input yields nil, as does
+// zero, which OTLP defines as "unknown or missing".
 func nanoToIso(nano any) any {
 	n, ok := coerceIntRaw(nano).(int64)
-	if !ok {
+	if !ok || n <= 0 {
 		return nil
 	}
 	return time.Unix(n/1_000_000_000, 0).UTC().Format(time.RFC3339)
