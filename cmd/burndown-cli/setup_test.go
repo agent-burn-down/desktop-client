@@ -211,6 +211,26 @@ func TestSetupTargetsPersistedReceiverPort(t *testing.T) {
 	}
 }
 
+// A manual serve elsewhere leaves its port saved; agents belong on the service's.
+func TestSetupPrefersInstalledServicePort(t *testing.T) {
+	claudeDir, _ := setupDirs(t)
+	saveReceiverPort(t, 9000)
+	stubPlatformService(t, &fakeSetupService{
+		status: platform.Status{State: platform.StateStopped}, installedPort: 8766,
+	})
+
+	if _, err := runCmd(t, "setup", "--claude", "--yes"); err != nil {
+		t.Fatalf("setup apply: %v", err)
+	}
+	settings, err := os.ReadFile(filepath.Join(claudeDir, "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(settings), "localhost:8766") {
+		t.Errorf("settings.json does not target the service's port 8766: %s", settings)
+	}
+}
+
 // TestSetupCopilotWritesShellBlockOnce proves --copilot writes the managed rc
 // block with the persisted port and a real token, and a rerun is a no-op.
 func TestSetupCopilotWritesShellBlockOnce(t *testing.T) {
