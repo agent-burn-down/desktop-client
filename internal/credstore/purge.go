@@ -16,7 +16,8 @@ type RemovedKey struct {
 }
 
 // Purge removes the collector credentials from this machine and reports the
-// keys it held, active first. It does not revoke them on the server.
+// keys it held, active first, even on an error, so they can still be revoked.
+// It does not revoke them on the server.
 //
 // Both backend entries are deleted whatever the config file says, so entries
 // orphaned by a downgrade or a lost config go too. If a delete fails, the
@@ -30,43 +31,46 @@ func (s *Store) Purge() ([]RemovedKey, error) {
 	keys := s.storedKeys(cfg)
 	err := errors.Join(s.backend.Delete(AccountActiveKey), s.backend.Delete(AccountPendingKey))
 	if err != nil {
-		return nil, fmt.Errorf("delete collector key from %s: %w", s.backend.Name(), err)
+		return keys, fmt.Errorf("delete collector key from %s: %w", s.backend.Name(), err)
 	}
 	if missing {
 		return keys, nil
 	}
 	if loadErr != nil {
-		return nil, fmt.Errorf("clear the config file, which may still hold the key: %w", loadErr)
+		return keys, fmt.Errorf("clear the config file, which may still hold the key: %w", loadErr)
 	}
 	clearCredentials(cfg)
 	if err := s.inner.Save(cfg); err != nil {
-		return nil, fmt.Errorf("clear the config file: %w", err)
+		return keys, fmt.Errorf("clear the config file: %w", err)
 	}
 	return keys, nil
 }
 
 // storedKeys reports the active and pending keys held by cfg or the backend.
 func (s *Store) storedKeys(cfg *config.Config) []RemovedKey {
-	var keys []RemovedKey
-	active, found := s.storedKey(AccountActiveKey, cfg.CollectorKey)
-	if found || cfg.CredentialBackend == BackendKeychain {
-		keys = append(keys, RemovedKey{Key: active, ID: cfg.KeyID})
-	}
-	pending, found := s.storedKey(AccountPendingKey, cfg.PendingKey)
-	if found || cfg.PendingKeyID != 0 {
-		keys = append(keys, RemovedKey{Key: pending, ID: cfg.PendingKeyID})
-	}
-	return keys
+	migrated := cfg.CredentialBackend == BackendKeychain
+	active := s.keysFor(AccountActiveKey, cfg.CollectorKey, cfg.KeyID, migrated)
+	pending := s.keysFor(AccountPendingKey, cfg.PendingKey, cfg.PendingKeyID,
+		cfg.PendingKeyID != 0)
+	return append(active, pending...)
 }
 
-// storedKey returns plaintext if the file holds it, else the backend's copy. An
-// unreadable entry counts as found: it cannot be shown to be absent.
-func (s *Store) storedKey(account Account, plaintext string) (string, bool) {
-	if plaintext != "" {
-		return plaintext, true
-	}
+// keysFor reports the keys held for one account. A downgrade can leave an older
+// key in the backend beside the file's; id describes the file's. An unreadable
+// entry is reported without its key, since it cannot be shown to be absent.
+func (s *Store) keysFor(account Account, plaintext string, id int64, expected bool) []RemovedKey {
 	secret, found, err := s.backend.Get(account)
-	return secret, found || err != nil
+	if plaintext == "" {
+		if found || err != nil || expected {
+			return []RemovedKey{{Key: secret, ID: id}}
+		}
+		return nil
+	}
+	keys := []RemovedKey{{Key: plaintext, ID: id}}
+	if found && secret != plaintext {
+		keys = append(keys, RemovedKey{Key: secret})
+	}
+	return keys
 }
 
 // clearCredentials blanks every credential and registration field, keeping the

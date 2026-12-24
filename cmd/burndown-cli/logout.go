@@ -45,74 +45,75 @@ func runLogout(cmd *cobra.Command) error {
 		return err
 	}
 	// The daemon holds the key in memory and could save a rotated one back.
-	stopped, err := stopRunningService()
+	state, err := stopService()
 	if err != nil {
 		return fmt.Errorf("the collector key was not removed: could not stop the collector "+
 			"service; run `burndown-cli service stop`, then logout again: %w", err)
 	}
-	if stopped {
+	if state == platform.StateRunning {
 		outln(cmd.OutOrStdout(), "Stopped the collector service.")
 	}
 	keys, err := store.Purge()
 	if err != nil {
+		if len(keys) > 0 {
+			outln(cmd.OutOrStdout(), "Keys found on this machine:")
+			printKeys(cmd, keys)
+		}
 		return fmt.Errorf("logout incomplete, fix the problem and run it again: %w", err)
 	}
-	reportLogout(cmd, keys, stopped)
+	reportLogout(cmd, keys, state != platform.StateNotInstalled)
 	warnIfStillRunning(cmd)
 	return nil
 }
 
-// stopRunningService stops the managed service, reporting whether it was
-// running. An installed service is stopped even when it has no process, since
-// launchd may be about to relaunch it after a crash.
-func stopRunningService() (bool, error) {
+// stopService stops the managed service and returns the state it was in. An
+// installed service is stopped even when it has no process, since launchd may
+// be about to relaunch it after a crash.
+func stopService() (platform.State, error) {
 	svc, err := newPlatformService()
 	if errors.Is(err, platform.ErrUnsupported) {
-		return false, nil
+		return platform.StateNotInstalled, nil
 	}
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	status, err := svc.Status()
 	if err != nil || status.State == platform.StateNotInstalled {
-		return false, err
+		return status.State, err
 	}
-	if err := svc.Stop(); err != nil {
-		return false, err
-	}
-	return status.State == platform.StateRunning, nil
+	return status.State, svc.Stop()
 }
 
-func reportLogout(cmd *cobra.Command, keys []credstore.RemovedKey, stopped bool) {
+func reportLogout(cmd *cobra.Command, keys []credstore.RemovedKey, installed bool) {
 	w := cmd.OutOrStdout()
 	if len(keys) == 0 {
 		outln(w, "No collector key was stored on this machine; nothing to remove.")
 	} else {
 		outln(w, "Removed the collector key from this machine.")
-		for _, k := range keys {
-			printRemovedKey(cmd, k)
-		}
+		printKeys(cmd, keys)
 		outln(w, "The key is still valid on the server until it expires (up to 90 days)\n"+
 			"unless an org admin revokes it in the dashboard.")
 	}
 	outln(w, "Run `burndown-cli login` to sign back in.")
-	if stopped {
+	if installed {
 		outln(w, "Then run `burndown-cli service start` to resume collecting.\n"+
 			"If you are not signing back in, run `burndown-cli service uninstall`, or the\n"+
 			"service will start again at your next macOS login.")
 	}
 }
 
-// printRemovedKey identifies a removed key so an admin can revoke it.
-func printRemovedKey(cmd *cobra.Command, k credstore.RemovedKey) {
+// printKeys identifies keys, never in full, so an admin can revoke them.
+func printKeys(cmd *cobra.Command, keys []credstore.RemovedKey) {
 	w := cmd.OutOrStdout()
-	switch {
-	case k.Key != "" && k.ID != 0:
-		outf(w, "  key %s… (key id %d)\n", keyPrefix(k.Key), k.ID)
-	case k.Key != "":
-		outf(w, "  key %s…\n", keyPrefix(k.Key))
-	case k.ID != 0:
-		outf(w, "  key id %d\n", k.ID)
+	for _, k := range keys {
+		switch {
+		case k.Key != "" && k.ID != 0:
+			outf(w, "  key %s… (key id %d)\n", keyPrefix(k.Key), k.ID)
+		case k.Key != "":
+			outf(w, "  key %s…\n", keyPrefix(k.Key))
+		case k.ID != 0:
+			outf(w, "  key id %d\n", k.ID)
+		}
 	}
 }
 

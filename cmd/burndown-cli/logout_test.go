@@ -127,7 +127,10 @@ func TestLogoutWithoutARunningService(t *testing.T) {
 			if svc.stops != want || storedKey(t, store) != "" {
 				t.Errorf("stops = %d, want %d; key = %q", svc.stops, want, storedKey(t, store))
 			}
-			assertOmits(t, out, "Stopped the collector service", "service start")
+			assertOmits(t, out, "Stopped the collector service")
+			if got := strings.Contains(out, "service uninstall"); got != (want == 1) {
+				t.Errorf("uninstall note shown = %t for a %s service:\n%s", got, state, out)
+			}
 		})
 	}
 }
@@ -204,7 +207,9 @@ func TestLogoutWithNothingStored(t *testing.T) {
 
 type failingPurger struct{ err error }
 
-func (f failingPurger) Purge() ([]credstore.RemovedKey, error) { return nil, f.err }
+func (f failingPurger) Purge() ([]credstore.RemovedKey, error) {
+	return []credstore.RemovedKey{{Key: logoutKey, ID: 7}}, f.err
+}
 
 func TestLogoutDoesNotClaimSuccessWhenPurgeFails(t *testing.T) {
 	logoutEnv(t, serviceIn(platform.StateRunning), false)
@@ -218,6 +223,7 @@ func TestLogoutDoesNotClaimSuccessWhenPurgeFails(t *testing.T) {
 	if !errors.Is(err, boom) || !strings.Contains(err.Error(), "logout incomplete") {
 		t.Errorf("err = %v, want an incomplete logout wrapping %v", err, boom)
 	}
-	assertContains(t, out, "Stopped the collector service")
-	assertOmits(t, out, "Removed", "No collector key")
+	// A rerun may no longer be able to name the key, so this run must.
+	assertContains(t, out, "Stopped the collector service", "abd_abcdefghij", "key id 7")
+	assertOmits(t, out, "Removed", "No collector key", "SECRET_TAIL")
 }

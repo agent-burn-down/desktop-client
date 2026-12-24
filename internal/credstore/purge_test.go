@@ -107,6 +107,13 @@ func TestPurgeReportsWhatWasStored(t *testing.T) {
 		{name: "orphans left by a downgrade", config: `{"machine":"m"}`,
 			entries: map[Account]string{AccountActiveKey: "a"},
 			want:    []RemovedKey{{Key: "a"}}},
+		{name: "older key orphaned beside the file's key",
+			config:  `{"collector_key":"new","credential_backend":"keychain","key_id":7}`,
+			entries: map[Account]string{AccountActiveKey: "old"},
+			want:    []RemovedKey{{Key: "new", ID: 7}, {Key: "old"}}},
+		{name: "same key in both places", config: `{"collector_key":"a","key_id":7}`,
+			entries: map[Account]string{AccountActiveKey: "a"},
+			want:    []RemovedKey{{Key: "a", ID: 7}}},
 		{name: "entry missing", config: `{"credential_backend":"keychain","key_id":7}`,
 			want: []RemovedKey{{ID: 7}}},
 		{name: "entry unreadable", config: `{"credential_backend":"keychain"}`,
@@ -164,10 +171,11 @@ func TestPurgeKeychainDeleteFailureKeepsConfig(t *testing.T) {
 			boom := errors.New("keychain locked")
 			backend.delErr[failing] = boom
 
-			removed, err := (&Store{inner: inner, backend: backend}).Purge()
+			held, err := (&Store{inner: inner, backend: backend}).Purge()
 
-			if !errors.Is(err, boom) || removed != nil {
-				t.Errorf("Purge = (%+v, %v), want the delete error", removed, err)
+			want := []RemovedKey{{Key: "a", ID: 7}, {Key: "p", ID: 8}}
+			if !errors.Is(err, boom) || !slices.Equal(held, want) {
+				t.Errorf("Purge = (%+v, %v), want %+v and the delete error", held, err, want)
 			}
 			if _, held := backend.data[failing]; !held || len(backend.data) != 1 {
 				t.Errorf("want only the failing entry left, got %v", backend.data)
@@ -185,10 +193,13 @@ func TestPurgeCorruptConfigStillDeletesEntriesButFails(t *testing.T) {
 	backend := newFakeBackend()
 	backend.data[AccountActiveKey] = "a"
 
-	_, err := (&Store{inner: inner, backend: backend}).Purge()
+	held, err := (&Store{inner: inner, backend: backend}).Purge()
 
 	if err == nil {
 		t.Fatal("expected an error: the file may still hold a key")
+	}
+	if !slices.Equal(held, []RemovedKey{{Key: "a"}}) {
+		t.Errorf("held = %+v, want the deleted key named", held)
 	}
 	if len(backend.data) != 0 {
 		t.Errorf("backend still holds %v", backend.data)
@@ -199,9 +210,9 @@ func TestPurgeReportsSaveFailure(t *testing.T) {
 	boom := errors.New("disk full")
 	inner := &fakeConfigStore{cfg: &config.Config{CollectorKey: "a"}, saveErr: boom}
 
-	_, err := (&Store{inner: inner, backend: newFakeBackend()}).Purge()
+	held, err := (&Store{inner: inner, backend: newFakeBackend()}).Purge()
 
-	if !errors.Is(err, boom) {
-		t.Errorf("err = %v, want %v", err, boom)
+	if !errors.Is(err, boom) || !slices.Equal(held, []RemovedKey{{Key: "a"}}) {
+		t.Errorf("Purge = (%+v, %v), want the key named and %v", held, err, boom)
 	}
 }
