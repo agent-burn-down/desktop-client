@@ -4,6 +4,14 @@ All notable changes to `burndown-cli` are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- `service install` keeps the collector on the port it last used instead of
+  moving it back to 8765, so upgrading through `install.sh` no longer breaks a
+  custom port. The service runs `serve --port N`, and `service install --port`
+  chooses the port. `service install` and `service start` wait for the collector
+  on that port (#98).
+
 ## [0.10.1] - 2026-12-22
 
 ### Fixed

@@ -40,9 +40,14 @@ type fakeSetupService struct {
 	statusErr  error
 	startErr   error
 	startCalls int
+	// installed is the port each Install call was given.
+	installed []int
 }
 
-func (f *fakeSetupService) Install() error   { return nil }
+func (f *fakeSetupService) Install(port int) error {
+	f.installed = append(f.installed, port)
+	return nil
+}
 func (f *fakeSetupService) Uninstall() error { return nil }
 func (f *fakeSetupService) Start() error {
 	f.startCalls++

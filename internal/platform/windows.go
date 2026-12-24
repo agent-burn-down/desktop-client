@@ -33,6 +33,9 @@ const (
 //     a Task Scheduler logon task without touching this interface or callers.
 type windowsService struct {
 	svc service.Service
+	// cfg is the config svc was built from. kardianos keeps the pointer, so
+	// Install can set the arguments it registers.
+	cfg *service.Config
 }
 
 // serviceProgram is the kardianos service body. Control operations (install,
@@ -44,14 +47,13 @@ func (serviceProgram) Start(service.Service) error { return nil }
 func (serviceProgram) Stop(service.Service) error  { return nil }
 
 // newWindowsService builds the kardianos-backed service from the collector's
-// fixed configuration. It runs the current executable with `serve` and asks the
-// SCM to restart the process on crash.
+// fixed configuration. It runs the current executable and asks the SCM to
+// restart the process on crash. Install supplies the arguments.
 func newWindowsService() (*windowsService, error) {
 	cfg := &service.Config{
 		Name:        windowsServiceName,
 		DisplayName: windowsDisplayName,
 		Description: windowsDescription,
-		Arguments:   []string{"serve"},
 		Option: service.KeyValue{
 			"StartType":              "automatic",
 			"OnFailure":              "restart",
@@ -63,12 +65,13 @@ func newWindowsService() (*windowsService, error) {
 	if err != nil {
 		return nil, fmt.Errorf("build windows service: %w", err)
 	}
-	return &windowsService{svc: svc}, nil
+	return &windowsService{svc: svc, cfg: cfg}, nil
 }
 
 // Install registers the service and starts it. It first removes any prior
 // registration so a repeat install is idempotent, mirroring darwin's Install.
-func (s *windowsService) Install() error {
+func (s *windowsService) Install(port int) error {
+	s.cfg.Arguments = serveArgs(port)
 	if st, _ := s.svc.Status(); st != service.StatusUnknown {
 		_ = s.svc.Stop()
 		_ = s.svc.Uninstall()
