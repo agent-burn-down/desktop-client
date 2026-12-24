@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agent-burn-down/desktop-client/internal/api"
 	"github.com/agent-burn-down/desktop-client/internal/config"
 )
 
@@ -233,6 +234,9 @@ func TestDeviceLoginHappyPath(t *testing.T) {
 	if cfg.KeyExpiresAt != "2026-10-09T00:00:00Z" {
 		t.Errorf("key_expires_at = %q, want 2026-10-09T00:00:00Z", cfg.KeyExpiresAt)
 	}
+	if cfg.KeyID != 1 {
+		t.Errorf("key_id = %d, want 1, so logout can name the key to revoke", cfg.KeyID)
+	}
 	if mock.polls <= mock.pollsBeforeResolve {
 		t.Errorf("polls = %d, want more than %d (pending then approved)", mock.polls, mock.pollsBeforeResolve)
 	}
@@ -328,5 +332,43 @@ func TestRegisterWithoutConfigFails(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "login") {
 		t.Errorf("error = %q, want a login hint", err.Error())
+	}
+}
+
+func TestLoginDropsThePreviousKeysState(t *testing.T) {
+	t.Setenv(config.EnvConfigDir, t.TempDir())
+	store, err := config.NewFileStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := &config.Config{
+		CollectorKey: "old", KeyID: 7, PendingKey: "old-pending", PendingKeyID: 8,
+		PendingKeyExpires: "2026-01-01T00:00:00Z", OldKeyValidUntil: "2026-01-01T00:00:00Z",
+		LastRotationAt: "2026-01-01T00:00:00Z", RotationFailures: 3, AuthReason: "key_revoked",
+		AuthNotifiedAt: "2026-01-01T00:00:00Z",
+		ReceiverPort:   9001,
+	}
+	if err := store.Save(old); err != nil {
+		t.Fatal(err)
+	}
+
+	out := &api.RegisterOut{CollectorID: 42}
+	dt := &api.DeviceToken{CollectorKey: "new", KeyID: 9, UserEmail: "dev@example.com"}
+	if err := persistLogin(store, "https://x", "mac", dt, out); err != nil {
+		t.Fatalf("persistLogin: %v", err)
+	}
+
+	got, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.CollectorKey != "new" || got.CollectorID != 42 || got.ReceiverPort != 9001 {
+		t.Errorf("login result not saved over existing settings: %+v", got)
+	}
+	if got.KeyID != 9 || got.PendingKey != "" || got.PendingKeyID != 0 ||
+		got.PendingKeyExpires != "" || got.OldKeyValidUntil != "" ||
+		got.LastRotationAt != "" || got.RotationFailures != 0 || got.AuthReason != "" ||
+		got.AuthNotifiedAt != "" {
+		t.Errorf("state from the previous key survived login: %+v", got)
 	}
 }

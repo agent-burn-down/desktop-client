@@ -136,3 +136,4 @@ the macOS login keychain, not `config.json`, whenever a keychain is available.
 `config.json`'s `0600` permissions are the fallback for platforms or
 environments without one; `burndown-cli doctor` reports which backend is
 currently active.
+`burndown-cli logout` removes it from this machine; it does not revoke it.

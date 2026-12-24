@@ -43,6 +43,7 @@ cp bin/burndown-cli /usr/local/bin/
 | Command | Purpose |
 |---------|---------|
 | `login` | Register this machine with a collector key and save credentials |
+| `logout` | Remove the collector key from this machine (does not revoke it on the server) |
 | `register` | Re-register this machine and refresh collector id and policy |
 | `setup` | Configure Claude Code, Codex, and Copilot CLI to export telemetry to the collector |
 | `serve` | Run the collector daemon (receiver, normalize, filter, queue, upload) |
