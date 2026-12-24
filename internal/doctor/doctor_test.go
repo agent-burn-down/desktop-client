@@ -17,7 +17,7 @@ type fakeService struct {
 	statusErr error
 }
 
-func (f *fakeService) Install(int) error          { return nil }
+func (f *fakeService) Install(int, string) error  { return nil }
 func (f *fakeService) InstalledPort() (int, bool) { return 0, false }
 func (f *fakeService) Uninstall() error           { return nil }
 func (f *fakeService) Start() error               { return nil }

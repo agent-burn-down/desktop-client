@@ -121,6 +121,17 @@ func TestServiceInstallChoosesPort(t *testing.T) {
 	}
 }
 
+func TestServiceInstallAcceptsRepo(t *testing.T) {
+	svc := stoppedService(t)
+	_, err := runCmd(t, "service", "install", "--repo", "team/repo")
+	if err == nil || !strings.Contains(err.Error(), "service loaded, but its collector is not running") {
+		t.Fatalf("err = %v, want the collector timeout after installing the service", err)
+	}
+	if len(svc.installedRepos) != 1 || svc.installedRepos[0] != "team/repo" {
+		t.Fatalf("installed repositories = %v, want [team/repo]", svc.installedRepos)
+	}
+}
+
 func TestServiceInstallRejectsInvalidPort(t *testing.T) {
 	for _, port := range []string{"0", "-1", "65536"} {
 		t.Run(port, func(t *testing.T) {

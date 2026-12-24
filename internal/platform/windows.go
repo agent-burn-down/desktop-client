@@ -70,8 +70,8 @@ func newWindowsService() (*windowsService, error) {
 
 // Install registers the service and starts it. It first removes any prior
 // registration so a repeat install is idempotent, mirroring darwin's Install.
-func (s *windowsService) Install(port int) error {
-	s.cfg.Arguments = serveArgs(port)
+func (s *windowsService) Install(port int, repo string) error {
+	s.cfg.Arguments = serveArgs(port, repo)
 	if st, _ := s.svc.Status(); st != service.StatusUnknown {
 		_ = s.svc.Stop()
 		_ = s.svc.Uninstall()

@@ -132,7 +132,9 @@ history.
 
 Copilot CLI's telemetry carries no working directory or repository, so the
 collector has nothing to resolve a project from. Run `serve --repo <name>` to
-stamp a fixed project on all events if you work in a single repository.
+stamp a fixed project on all events if you work in a single repository. For the
+background collector, install it with `burndown-cli service install --repo <name>`.
+Reinstall without `--repo` to return to automatic repository attribution.
 
 ## Logs
 

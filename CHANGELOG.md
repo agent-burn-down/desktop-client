@@ -4,6 +4,11 @@ All notable changes to `burndown-cli` are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- Accept the documented `serve --repo` override and support the same option for
+  the background collector via `service install --repo` (#105).
+
 ## [0.11.0] - 2026-12-24
 
 ### Added

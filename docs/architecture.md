@@ -96,5 +96,6 @@ so a stopping collector can finish its final upload. The service runs
 `burndown-cli serve --port N`, where `N` comes from `service install --port`,
 else the `--port` already in the installed plist, else the saved `receiver_port`,
 else 8765. `serve` without `--port` uses the saved port, and saves its port only
-once it has bound it. The service writes stdout and stderr to
+once it has bound it. If `service install --repo <name>` is supplied, the
+service also passes the repository override to `serve`. The service writes stdout and stderr to
 `~/.burndown/logs/collector.out.log` and `~/.burndown/logs/collector.err.log`.

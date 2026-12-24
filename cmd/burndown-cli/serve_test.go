@@ -68,6 +68,17 @@ func init() { notifyUser = func(string) error { return nil } }
 // without a static repository override, resolves conversation.id from local
 // Codex 0.144.4-style session metadata before the event reaches the backend.
 func TestServeAttributesRealisticCodexOTel(t *testing.T) {
+	t.Run("automatic", func(t *testing.T) {
+		assertServeRepo(t, "", "serve-path-repo")
+	})
+	t.Run("explicit override", func(t *testing.T) {
+		assertServeRepo(t, "configured-repo", "configured-repo")
+	})
+}
+
+func assertServeRepo(t *testing.T, repoOverride, wantRepo string) {
+	t.Helper()
+
 	const conversationID = "019f6448-f7ea-72a0-a1c1-afaf3eabbad0"
 	codexHome := t.TempDir()
 	repo := filepath.Join(t.TempDir(), "serve-path-repo")
@@ -132,8 +143,15 @@ func TestServeAttributesRealisticCodexOTel(t *testing.T) {
 
 	port := unusedPort(t)
 	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- runServe(ctx, port, false) }()
+	root := newRootCmd()
+	args := []string{"serve", "--port", strconv.Itoa(port)}
+	if repoOverride != "" {
+		args = append(args, "--repo", repoOverride)
+	}
+	root.SetArgs(args)
+	go func() { done <- root.ExecuteContext(ctx) }()
 	waitHTTP(t, "http://127.0.0.1:"+fmt.Sprint(port)+"/healthz")
 
 	payload := realisticCodexOTel(conversationID)
@@ -154,8 +172,8 @@ func TestServeAttributesRealisticCodexOTel(t *testing.T) {
 		t.Fatalf("delivered %d events, want 1", len(delivered))
 	}
 	event := delivered[0]
-	if event.Repo == nil || *event.Repo != "serve-path-repo" {
-		t.Fatalf("repo = %v, want serve-path-repo", event.Repo)
+	if event.Repo == nil || *event.Repo != wantRepo {
+		t.Fatalf("repo = %v, want %q", event.Repo, wantRepo)
 	}
 	if event.EventName == nil || *event.EventName != "codex.api_error" {
 		t.Fatalf("event_name = %v, want codex.api_error", event.EventName)
@@ -215,7 +233,7 @@ func TestRunServePersistsReceiverPort(t *testing.T) {
 	port := unusedPort(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- runServe(ctx, port, false) }()
+	go func() { done <- runServe(ctx, port, false, "") }()
 	waitHTTP(t, "http://127.0.0.1:"+fmt.Sprint(port)+"/healthz")
 	cancel()
 	if err := <-done; err != nil {
@@ -367,7 +385,7 @@ func TestStartDaemonReleasesPortWhenSaveFails(t *testing.T) {
 	}
 	port := unusedPort(t)
 
-	d, err := startDaemon(readOnlyStore{store}, cfg, port, false)
+	d, err := startDaemon(readOnlyStore{store}, cfg, port, false, "")
 
 	if d != nil || err == nil || !strings.Contains(err.Error(), "disk full") {
 		t.Fatalf("startDaemon = %v, %v; want the save error", d, err)

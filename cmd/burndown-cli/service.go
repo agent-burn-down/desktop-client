@@ -63,22 +63,26 @@ func serviceAction(
 
 // newServiceInstallCmd builds `service install`, the one action taking a flag.
 func newServiceInstallCmd() *cobra.Command {
-	var port int
+	var (
+		port int
+		repo string
+	)
 	cmd := serviceAction("install", "Install and load the background service",
 		func(cmd *cobra.Command, svc platform.Service) error {
-			return svcInstall(cmd, svc, port)
+			return svcInstall(cmd, svc, port, repo)
 		})
 	cmd.Flags().IntVar(&port, "port", receiver.DefaultPort,
 		"loopback port for the collector; if omitted, the installed or last used port")
+	cmd.Flags().StringVar(&repo, "repo", "", "attribute collected telemetry to this repository name")
 	return cmd
 }
 
-func svcInstall(cmd *cobra.Command, svc platform.Service, flagPort int) error {
+func svcInstall(cmd *cobra.Command, svc platform.Service, flagPort int, repo string) error {
 	if cmd.Flags().Changed("port") && !validPort(flagPort) {
 		return fmt.Errorf("invalid --port %d: choose a port from 1 to 65535", flagPort)
 	}
 	port := servicePort(cmd, svc, flagPort)
-	if err := svc.Install(port); err != nil {
+	if err := svc.Install(port, repo); err != nil {
 		return err
 	}
 	installed := func() int { return port }

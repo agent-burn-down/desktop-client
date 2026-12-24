@@ -25,6 +25,7 @@ func newServeCmd() *cobra.Command {
 	var (
 		port    int
 		verbose bool
+		repo    string
 	)
 	cmd := &cobra.Command{
 		Use:   "serve",
@@ -35,18 +36,19 @@ func newServeCmd() *cobra.Command {
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return runServe(cmd.Context(), resolvePort(cmd, port), verbose)
+			return runServe(cmd.Context(), resolvePort(cmd, port), verbose, repo)
 		},
 	}
 	cmd.Flags().IntVar(&port, "port", receiver.DefaultPort,
 		"loopback port for the OTLP receiver; if omitted, the port it last used")
 	cmd.Flags().BoolVar(&verbose, "verbose", false, "also log to stderr")
+	cmd.Flags().StringVar(&repo, "repo", "", "attribute collected telemetry to this repository name")
 	return cmd
 }
 
 // runServe loads and validates config, builds the daemon, and runs it until a
 // termination signal arrives.
-func runServe(ctx context.Context, port int, verbose bool) error {
+func runServe(ctx context.Context, port int, verbose bool, repo string) error {
 	store, err := credstore.Open()
 	if err != nil {
 		return err
@@ -55,7 +57,7 @@ func runServe(ctx context.Context, port int, verbose bool) error {
 	if err != nil {
 		return err
 	}
-	d, err := startDaemon(store, cfg, port, verbose)
+	d, err := startDaemon(store, cfg, port, verbose, repo)
 	if err != nil {
 		return err
 	}
@@ -67,10 +69,10 @@ func runServe(ctx context.Context, port int, verbose bool) error {
 // startDaemon builds the daemon and saves its port only once the receiver holds
 // it, so a failed start cannot change where later commands look.
 func startDaemon(
-	store config.Store, cfg *config.Config, port int, verbose bool,
+	store config.Store, cfg *config.Config, port int, verbose bool, repo string,
 ) (*daemon.Daemon, error) {
 	d, err := daemon.New(daemon.Options{
-		Config: cfg, Store: store, Port: port, Verbose: verbose, Notify: notifyUser,
+		Config: cfg, Store: store, Port: port, Verbose: verbose, Repo: repo, Notify: notifyUser,
 	})
 	if err != nil {
 		return nil, err

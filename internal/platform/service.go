@@ -38,9 +38,9 @@ type Status struct {
 // service. Implementations are OS-specific; the interface is shaped so a
 // Windows service backend can be added without changing callers.
 type Service interface {
-	// Install writes the service definition, with a collector listening on port,
-	// and loads it. Installing over an existing definition replaces it.
-	Install(port int) error
+	// Install writes and loads the service definition with the requested port
+	// and optional repository override. Installing again replaces the definition.
+	Install(port int, repo string) error
 	// InstalledPort reports the port named in the installed service definition.
 	// It is false when there is none, or it cannot be read.
 	InstalledPort() (int, bool)
