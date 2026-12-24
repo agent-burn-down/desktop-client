@@ -79,26 +79,78 @@ func TestRestartDoesNotRenotify(t *testing.T) {
 	}
 }
 
-func TestRecoveryResetsNotificationClock(t *testing.T) {
+// A heartbeat can succeed while uploads are still rejected, so recovery alone
+// must not allow another prompt within the day.
+func TestRecoveryDoesNotAllowASecondPromptTheSameDay(t *testing.T) {
 	now := testRotationNow(t)
 	store := newMemStore()
 	up, mock, sent := revokedUploader(t, store, &now)
-	cycle(up)
-
-	mock.mu.Lock()
-	mock.acceptedKeys = nil
-	mock.mu.Unlock()
-	cycle(up)
-	if store.saved.AuthNotifiedAt != "" {
-		t.Fatalf("auth_notified_at = %q after recovery, want cleared", store.saved.AuthNotifiedAt)
+	setKeys := func(keys map[string]bool) {
+		mock.mu.Lock()
+		defer mock.mu.Unlock()
+		mock.acceptedKeys = keys
 	}
-
-	mock.mu.Lock()
-	mock.acceptedKeys = map[string]bool{}
-	mock.mu.Unlock()
+	flap := func() {
+		setKeys(nil)
+		cycle(up)
+		setKeys(map[string]bool{})
+		cycle(up)
+	}
 	cycle(up)
+	flap()
+	if got := sent.Load(); got != 1 {
+		t.Fatalf("notifications the same day = %d, want 1", got)
+	}
+	now = now.Add(24 * time.Hour)
+	flap()
 	if got := sent.Load(); got != 2 {
-		t.Fatalf("notifications = %d, want 2 (a new outage prompts again)", got)
+		t.Fatalf("notifications a day later = %d, want 2", got)
+	}
+}
+
+func TestSuppressedPromptSurvivesAnUnreadableConfig(t *testing.T) {
+	now := testRotationNow(t)
+	store := newMemStore()
+	first, _, _ := revokedUploader(t, store, &now)
+	cycle(first)
+
+	now = now.Add(time.Hour)
+	second, _, sent := revokedUploader(t, store, &now)
+	cycle(second)
+	second.store = nil
+	cycle(second)
+
+	if got := sent.Load(); got != 0 {
+		t.Fatalf("notifications = %d, want 0 within a day of the last one", got)
+	}
+}
+
+// The daemon's last flush runs after Run returns, as the process exits. A prompt
+// recorded then might never appear, and would keep the next start quiet for a day.
+func TestFinalFlushLeavesThePromptToTheNextStart(t *testing.T) {
+	now := testRotationNow(t)
+	store := newMemStore()
+	up, _, sent := revokedUploader(t, store, &now)
+	if err := up.queue.Enqueue(markedEvents(1)); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	up.Run(ctx)
+
+	up.FlushOnce(context.Background())
+	up.notifyWG.Wait()
+
+	if up.state() != stateDegraded {
+		t.Fatal("test setup: the final flush was not rejected")
+	}
+	if sent.Load() != 0 {
+		t.Fatalf("the exiting process sent %d notifications, want 0", sent.Load())
+	}
+	next, _, nextSent := revokedUploader(t, store, &now)
+	cycle(next)
+	if nextSent.Load() != 1 {
+		t.Fatalf("next start sent %d, want 1", nextSent.Load())
 	}
 }
 

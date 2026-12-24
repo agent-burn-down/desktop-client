@@ -138,7 +138,12 @@ func (u *Uploader) Run(ctx context.Context) {
 		u.runInventory(ctx)
 	}()
 	defer func() { <-inventoryDone }()
-	defer u.notifyWG.Wait()
+	defer func() {
+		u.notifyWG.Wait()
+		// The daemon still flushes once more while exiting. Leave any prompt from
+		// that to the next start, which can wait for it to be shown.
+		u.notify = nil
+	}()
 	u.HeartbeatOnce(ctx)
 	if u.state() == stateActive {
 		u.RotateCheckOnce(ctx)
@@ -475,10 +480,9 @@ func (u *Uploader) enterActive() {
 	u.mode = stateActive
 	u.authReason = ""
 	u.backoff = 0
-	u.notifiedAt = time.Time{}
 	u.mu.Unlock()
 	u.counters.Set(counters.AuthFailed, 0)
-	u.mutateConfig(func(cfg *config.Config) { cfg.AuthReason, cfg.AuthNotifiedAt = "", "" })
+	u.mutateConfig(func(cfg *config.Config) { cfg.AuthReason = "" })
 	if wasDegraded {
 		u.logger.Info("collector key recovered; resuming uploads")
 	}

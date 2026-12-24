@@ -45,7 +45,7 @@ expired before registration completed; run `burndown-cli login` again.
 
 The backend rejected the collector key (revoked, invalid, or expired). The
 collector stops uploading, keeps queueing locally, and on macOS shows a
-notification, repeated at most once a day until it recovers. `status` shows
+notification, at most once a day until it recovers. `status` shows
 `auth: DEGRADED`. Run `burndown-cli login`; a running daemon picks up the new key
 within about five minutes and uploads the backlog.
 

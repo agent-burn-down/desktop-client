@@ -261,6 +261,26 @@ func TestEvictedCountsOnlyUndeliveredRows(t *testing.T) {
 	assertEvicted(t, q, 212)
 }
 
+// An upload in flight may still succeed, so its rows go last: evicting them would
+// report delivered events as dropped.
+func TestEvictionSparesEventsBeingUploaded(t *testing.T) {
+	q := openTemp(t, Options{MaxRows: 700})
+	if err := q.Enqueue(sampleEvents(700)); err != nil {
+		t.Fatal(err)
+	}
+	items, err := q.LeaseBatch(100, time.Minute)
+	if err != nil || len(items) != 100 {
+		t.Fatalf("leased %d (%v), want 100", len(items), err)
+	}
+	if err := q.Enqueue(sampleEvents(1)); err != nil {
+		t.Fatal(err)
+	}
+	s, err := q.Stats()
+	if err != nil || s.Leased != 100 || s.Evicted != 512 {
+		t.Fatalf("stats = %+v, %v; want 100 leased and 512 evicted", s, err)
+	}
+}
+
 func TestEvictingDeliveredHistoryIsNotReportedAsLoss(t *testing.T) {
 	q := openTemp(t, Options{MaxRows: 600})
 	ackAll(t, q, 600)

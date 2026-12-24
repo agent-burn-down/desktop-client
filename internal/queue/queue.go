@@ -511,9 +511,11 @@ func (q *Queue) deleteVictims(n int64) (int64, error) {
 func deleteOldest(tx *sql.Tx, n int64) (deleted, lost int64, err error) {
 	// Acked rows are delivered history retained only for local stats, so they
 	// are sacrificed first; undelivered rows go oldest-first only after that.
+	// Leased rows go last, since the upload they are part of may yet succeed.
 	rows, err := tx.Query(
 		`DELETE FROM queue WHERE id IN (
-			SELECT id FROM queue ORDER BY (state='acked') DESC, id ASC LIMIT ?)
+			SELECT id FROM queue
+			ORDER BY (state='acked') DESC, (state='leased') ASC, id ASC LIMIT ?)
 		 RETURNING state`, n)
 	if err != nil {
 		return 0, 0, fmt.Errorf("evict rows: %w", err)

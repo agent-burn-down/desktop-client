@@ -107,7 +107,7 @@ type Config struct {
 	// so status/doctor are accurate even when the daemon is not running.
 	AuthReason string `json:"auth_reason,omitempty"`
 	// AuthNotifiedAt is when the user was last notified that uploads are
-	// paused, so a restart does not prompt again. Cleared on recovery.
+	// paused, so neither a restart nor a brief recovery prompts again too soon.
 	AuthNotifiedAt string `json:"auth_notified_at,omitempty"`
 	// ReceiverPort is the loopback OTLP receiver port `serve` last started on.
 	// It lets `doctor`/`status` probe the right port when the daemon was

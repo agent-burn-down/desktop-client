@@ -33,25 +33,26 @@ func (u *Uploader) notifyPaused() {
 // time is persisted so restarts do not re-prompt, and also held in memory in
 // case the config cannot be saved.
 func (u *Uploader) claimNotification() bool {
-	now := u.now()
+	// Wall clock only: the monotonic clock stops while a Mac sleeps, which would
+	// stretch a daily reminder over several days.
+	now := u.now().Round(0)
 	u.mu.Lock()
 	due := now.Sub(u.notifiedAt) >= notifyInterval
 	u.mu.Unlock()
 	if !due {
 		return false
 	}
+	notifiedAt := now
 	u.mutateConfig(func(cfg *config.Config) {
 		last, err := time.Parse(time.RFC3339, cfg.AuthNotifiedAt)
 		if err == nil && now.Sub(last) < notifyInterval {
-			due = false
+			due, notifiedAt = false, last
 			return
 		}
 		cfg.AuthNotifiedAt = now.Format(time.RFC3339)
 	})
-	if due {
-		u.mu.Lock()
-		u.notifiedAt = now
-		u.mu.Unlock()
-	}
+	u.mu.Lock()
+	u.notifiedAt = notifiedAt
+	u.mu.Unlock()
 	return due
 }
