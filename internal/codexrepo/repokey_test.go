@@ -54,6 +54,39 @@ func TestNormalizeRemoteRejectsPathLikeRemotes(t *testing.T) {
 	}
 }
 
+// git stores these without complaint, and each carries a credential, user name
+// or path somewhere other than where a well-formed URL keeps it.
+func TestNormalizeRemoteRejectsMalformedRemotes(t *testing.T) {
+	for _, in := range []string{
+		"user:glpat-SECRET@gitlab.com/o/r",
+		"https:/user:ghp_SECRET@github.com/o/r",
+		"https://oauth2:12/SECRET@gitlab.com/o/r",
+		"jane@corp.com@git.corp.com:team/repo",
+		"ext::sshpass -p SECRET ssh git@host %S repo",
+		"hg::/Volumes/shared/work/project",
+		`jane@winhost:C:\Users\jane\repo`,
+		"git@github.com:o/r?token=SECRET",
+		"git@github.com:o/r#SECRET",
+	} {
+		if got := normalizeRemote(in); got != "" {
+			t.Errorf("normalizeRemote(%q) = %q, want \"\"", in, got)
+		}
+	}
+}
+
+func TestNormalizeRemoteKeepsUnusualButValidRemotes(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"github_work:Acme/API.git", "github_work/acme/api"},
+		{"https://dev.azure.com/org/My%20App/_git/app", "dev.azure.com/org/my app/_git/app"},
+		{"ssh://git@git.corp.com:2222/group/sub/app.js", "git.corp.com/group/sub/app.js"},
+	}
+	for _, c := range cases {
+		if got := normalizeRemote(c.in); got != c.want {
+			t.Errorf("normalizeRemote(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
 func TestNamedRepoKeySeamAlwaysFallsThroughToday(t *testing.T) {
 	// No config surface exists yet (lands in #78); RepoKey must fall through
 	// to the remote/hash tiers rather than hard-coding a two-tier chain.

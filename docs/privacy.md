@@ -45,12 +45,14 @@ The URL scheme, user name, password or token, port, query string and a trailing
 `.git` are removed. The repository path is otherwise sent as written in the
 remote, including any group or subgroup names. For an SSH remote that addresses
 a directory on a server (`host:/srv/git/name`), that server-side directory is
-part of the key. `file://` remotes, local-path remotes, and remotes containing
-`/users/`, `/home/` or `~` are not used.
+part of the key. `file://` remotes, local-path remotes, remotes containing
+`/users/`, `/home/` or `~`, and malformed remotes (for example, one with a user
+name or token in the wrong place) are not used.
 
 Otherwise the key is `local:` followed by 12 hex characters of a SHA-256 hash of
-the project directory path (the repository root for a Git repository) and a
-random salt. The salt is generated on your machine, stored in
+the project directory path and a random salt. The path is the repository root for
+an ordinary Git clone or worktree, and the working directory otherwise. The salt
+is generated on your machine, stored in
 `~/.burndown/repo_key_salt`, and never transmitted. The path itself is never
 transmitted either, and without the salt the hash cannot be used to recover or
 confirm it. Because each installation has its own salt, the same directory gets

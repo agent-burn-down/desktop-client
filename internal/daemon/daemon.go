@@ -186,12 +186,6 @@ func (d *Daemon) ingestEvents(
 	return len(kept), normDropped + (len(events) - len(kept))
 }
 
-// repoIdentity is the pair of repository attributions resolved for a session.
-type repoIdentity struct {
-	repo string
-	key  string
-}
-
 // enrichRepos resolves repository attribution independently for each agent
 // session before filtering and durable queueing. A per-batch lookup cache avoids
 // rescanning the same active session for every record in one request. A repo
@@ -200,7 +194,7 @@ func (d *Daemon) enrichRepos(events []api.NormalizedEvent) {
 	if d.repo != "" || d.repoResolver == nil {
 		return
 	}
-	resolved := make(map[string]repoIdentity)
+	resolved := make(map[string]codexrepo.Identity)
 	for i := range events {
 		id := eventSessionID(events[i])
 		if id == "" {
@@ -211,16 +205,16 @@ func (d *Daemon) enrichRepos(events []api.NormalizedEvent) {
 			identity = d.resolveEventRepo(events[i], id)
 			resolved[id] = identity
 		}
-		applyRepoIdentity(&events[i], identity)
+		applyIdentity(&events[i], identity)
 	}
 }
 
-func applyRepoIdentity(event *api.NormalizedEvent, identity repoIdentity) {
-	if event.Repo == nil && identity.repo != "" {
-		event.Repo = &identity.repo
+func applyIdentity(event *api.NormalizedEvent, identity codexrepo.Identity) {
+	if event.Repo == nil && identity.Repo != "" {
+		event.Repo = &identity.Repo
 	}
-	if identity.key != "" {
-		event.RepoKey = &identity.key
+	if identity.Key != "" {
+		event.RepoKey = &identity.Key
 	}
 }
 
@@ -231,29 +225,24 @@ func eventSessionID(event api.NormalizedEvent) string {
 	return *event.SessionID
 }
 
-func (d *Daemon) resolveEventRepo(event api.NormalizedEvent, sessionID string) repoIdentity {
+func (d *Daemon) resolveEventRepo(
+	event api.NormalizedEvent, sessionID string,
+) codexrepo.Identity {
 	if event.EventName != nil && strings.HasPrefix(*event.EventName, "codex.") {
-		return d.resolveCodexRepo(sessionID)
+		return d.repoResolver.Resolve(sessionID)
 	}
 	// Copilot session IDs never appear in Claude or Codex session files, and
 	// Copilot telemetry carries no working directory, so there is nothing to
 	// resolve against.
 	if event.EventName != nil && strings.HasPrefix(*event.EventName, "copilot.") {
-		return repoIdentity{}
+		return codexrepo.Identity{}
 	}
-	if repo := d.repoResolver.ResolveClaude(sessionID); repo != "" {
-		return repoIdentity{repo: repo, key: d.repoResolver.ResolveClaudeKey(sessionID)}
+	if identity := d.repoResolver.ResolveClaude(sessionID); identity.Repo != "" {
+		return identity
 	}
 	// Older Codex versions emitted unprefixed event names. Retaining this
 	// fallback attributes those sessions when their local metadata still exists.
-	return d.resolveCodexRepo(sessionID)
-}
-
-func (d *Daemon) resolveCodexRepo(sessionID string) repoIdentity {
-	return repoIdentity{
-		repo: d.repoResolver.Resolve(sessionID),
-		key:  d.repoResolver.ResolveKey(sessionID),
-	}
+	return d.repoResolver.Resolve(sessionID)
 }
 
 // handleMetrics is the receiver's metrics handler: normalize → allowlist

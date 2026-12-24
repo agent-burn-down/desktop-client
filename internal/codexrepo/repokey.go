@@ -20,6 +20,9 @@ const fallbackHashHexLen = 12
 // single-letter host so a Windows drive ("C:\...") isn't mistaken for one.
 var scpLikeRemote = regexp.MustCompile(`^(?:[^@/\s]+@)?([^/\s:]+):(.+)$`)
 
+// remoteHost matches a bare host name or SSH alias.
+var remoteHost = regexp.MustCompile(`^[a-z0-9._-]+$`)
+
 // RepoKey returns a privacy-safe, stable identity for cwd suitable for
 // correlating one repository's telemetry across clones and machines without
 // ever transmitting a filesystem path. Three tiers, first match wins:
@@ -93,6 +96,11 @@ func normalizeRemote(remote string) string {
 	}
 	host, path, ok := parseRemote(remote)
 	if !ok || host == "" || path == "" {
+		return ""
+	}
+	// git stores malformed URLs too, and those can carry a credential outside
+	// the userinfo that parsing strips, or a local path.
+	if !remoteHost.MatchString(host) || strings.ContainsAny(path, `@:\?#`) {
 		return ""
 	}
 	key := host + "/" + path

@@ -95,18 +95,20 @@ func NewWithHomes(codexHome, claudeHome string) *Resolver {
 	}
 }
 
-// Resolve returns the stable repository key for conversationID. Missing,
-// malformed, or unreadable metadata returns "" and never interrupts telemetry.
-func (r *Resolver) Resolve(conversationID string) string {
-	return r.resolveEntry(conversationID).repo
+// Identity is a session's repository attribution: a display label and the
+// matching repo_key. Either is "" when unknown.
+type Identity struct {
+	Repo string
+	Key  string
 }
 
-// ResolveKey returns the privacy-safe repo_key counterpart to Resolve,
-// computed from the same cwd resolution and cached in the same entry so
-// calling both for one conversation never re-parses the session file or
-// shells out to git twice.
-func (r *Resolver) ResolveKey(conversationID string) string {
-	return r.resolveEntry(conversationID).repoKey
+// Resolve returns the repository identity for conversationID. Missing,
+// malformed, or unreadable metadata returns a zero Identity and never
+// interrupts telemetry. Both values come from one read of the session file, so
+// they cannot name different repositories.
+func (r *Resolver) Resolve(conversationID string) Identity {
+	entry := r.resolveEntry(conversationID)
+	return Identity{Repo: entry.repo, Key: entry.repoKey}
 }
 
 func (r *Resolver) resolveEntry(conversationID string) cacheEntry {
@@ -142,18 +144,13 @@ func (r *Resolver) resolveEntry(conversationID string) cacheEntry {
 	return entry
 }
 
-// ResolveClaude returns the stable repository key for a Claude session ID.
+// ResolveClaude returns the repository identity for a Claude session ID.
 // Claude stores sessions below ~/.claude/projects, with cwd metadata on the
 // individual JSONL records. As with Resolve, malformed or unreadable metadata
-// degrades to an empty repository without interrupting telemetry.
-func (r *Resolver) ResolveClaude(sessionID string) string {
-	return r.resolveClaudeEntry(sessionID).repo
-}
-
-// ResolveClaudeKey returns the repo_key counterpart to ResolveClaude; see
-// ResolveKey.
-func (r *Resolver) ResolveClaudeKey(sessionID string) string {
-	return r.resolveClaudeEntry(sessionID).repoKey
+// degrades to a zero Identity without interrupting telemetry.
+func (r *Resolver) ResolveClaude(sessionID string) Identity {
+	entry := r.resolveClaudeEntry(sessionID)
+	return Identity{Repo: entry.repo, Key: entry.repoKey}
 }
 
 func (r *Resolver) resolveClaudeEntry(sessionID string) cacheEntry {
