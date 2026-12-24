@@ -84,6 +84,6 @@ func clearCredentials(cfg *config.Config) {
 	cfg.KeyID, cfg.PendingKeyID, cfg.CollectorID = 0, 0, 0
 	cfg.KeyExpiresAt, cfg.PendingKeyExpires, cfg.OldKeyValidUntil = "", "", ""
 	cfg.LastRotationAt, cfg.RotationFailures = "", 0
-	cfg.AuthReason, cfg.UserEmail = "", ""
+	cfg.AuthReason, cfg.AuthNotifiedAt, cfg.UserEmail = "", "", ""
 	cfg.InventoryStatus, cfg.InventoryLastUploadAt, cfg.InventoryItemCount = "", "", 0
 }

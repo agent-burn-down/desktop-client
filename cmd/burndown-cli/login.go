@@ -284,7 +284,8 @@ func persistLogin(
 	// the new one.
 	cfg.PendingKey, cfg.PendingKeyExpires, cfg.OldKeyValidUntil = "", "", ""
 	cfg.PendingKeyID = 0
-	cfg.LastRotationAt, cfg.RotationFailures, cfg.AuthReason = "", 0, ""
+	cfg.LastRotationAt, cfg.RotationFailures = "", 0
+	cfg.AuthReason, cfg.AuthNotifiedAt = "", ""
 	return store.Save(cfg)
 }
 

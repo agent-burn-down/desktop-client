@@ -19,7 +19,8 @@ const loggedInConfig = `{"api_url":"https://api.example.com","machine":"laptop",
 "user_email":"u@example.com","key_id":7,"key_expires_at":"2027-01-01T00:00:00Z",
 "pending_key_id":8,"pending_key_expires_at":"2027-02-01T00:00:00Z",
 "old_key_valid_until":"2027-01-02T00:00:00Z","last_rotation_at":"2026-12-01T00:00:00Z",
-"rotation_failures":2,"auth_reason":"key_revoked","inventory_status":"current",
+"rotation_failures":2,"auth_reason":"key_revoked",
+"auth_notified_at":"2026-12-01T00:00:00Z","inventory_status":"current",
 "inventory_last_upload_at":"2026-12-24T00:00:00Z","inventory_item_count":3}`
 
 func seedRaw(t *testing.T, inner *config.FileStore, raw string) {
@@ -48,7 +49,7 @@ func assertCredentialsCleared(t *testing.T, path string) {
 			}
 		case "key_id", "pending_key", "pending_key_id", "pending_key_expires_at",
 			"old_key_valid_until", "last_rotation_at", "rotation_failures",
-			"auth_reason", "credential_backend", "inventory_status",
+			"auth_reason", "auth_notified_at", "credential_backend", "inventory_status",
 			"inventory_last_upload_at", "inventory_item_count":
 			t.Errorf("%s still present: %s", field, raw)
 		}

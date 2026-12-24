@@ -345,7 +345,8 @@ func TestLoginDropsThePreviousKeysState(t *testing.T) {
 		CollectorKey: "old", KeyID: 7, PendingKey: "old-pending", PendingKeyID: 8,
 		PendingKeyExpires: "2026-01-01T00:00:00Z", OldKeyValidUntil: "2026-01-01T00:00:00Z",
 		LastRotationAt: "2026-01-01T00:00:00Z", RotationFailures: 3, AuthReason: "key_revoked",
-		ReceiverPort: 9001,
+		AuthNotifiedAt: "2026-01-01T00:00:00Z",
+		ReceiverPort:   9001,
 	}
 	if err := store.Save(old); err != nil {
 		t.Fatal(err)
@@ -366,7 +367,8 @@ func TestLoginDropsThePreviousKeysState(t *testing.T) {
 	}
 	if got.KeyID != 9 || got.PendingKey != "" || got.PendingKeyID != 0 ||
 		got.PendingKeyExpires != "" || got.OldKeyValidUntil != "" ||
-		got.LastRotationAt != "" || got.RotationFailures != 0 || got.AuthReason != "" {
+		got.LastRotationAt != "" || got.RotationFailures != 0 || got.AuthReason != "" ||
+		got.AuthNotifiedAt != "" {
 		t.Errorf("state from the previous key survived login: %+v", got)
 	}
 }
