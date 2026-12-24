@@ -106,12 +106,15 @@ func TestLogoutRemovesKeyAndSaysItStaysValid(t *testing.T) {
 	}
 	assertContains(t, out, "Stopped the collector service", "abd_abcdefghij", "key id 7",
 		"still valid on the server", "90 days", "org admin", "burndown-cli login",
-		"burndown-cli service start")
+		"burndown-cli service start", "burndown-cli service uninstall")
 	assertOmits(t, out, logoutKey, "SECRET_TAIL", "warning")
 }
 
-func TestLogoutLeavesAnIdleServiceAlone(t *testing.T) {
-	for _, state := range []platform.State{platform.StateStopped, platform.StateNotInstalled} {
+func TestLogoutWithoutARunningService(t *testing.T) {
+	// A loaded job between crash restarts reports as stopped, and launchd could
+	// relaunch it during the purge, so only a missing service skips Stop.
+	stops := map[platform.State]int{platform.StateStopped: 1, platform.StateNotInstalled: 0}
+	for state, want := range stops {
 		t.Run(string(state), func(t *testing.T) {
 			svc := serviceIn(state)
 			logoutEnv(t, svc, false)
@@ -121,8 +124,8 @@ func TestLogoutLeavesAnIdleServiceAlone(t *testing.T) {
 			if err != nil {
 				t.Fatalf("logout: %v", err)
 			}
-			if svc.stops != 0 || storedKey(t, store) != "" {
-				t.Errorf("stops = %d, key = %q", svc.stops, storedKey(t, store))
+			if svc.stops != want || storedKey(t, store) != "" {
+				t.Errorf("stops = %d, want %d; key = %q", svc.stops, want, storedKey(t, store))
 			}
 			assertOmits(t, out, "Stopped the collector service", "service start")
 		})

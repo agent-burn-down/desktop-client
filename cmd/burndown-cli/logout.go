@@ -62,8 +62,9 @@ func runLogout(cmd *cobra.Command) error {
 	return nil
 }
 
-// stopRunningService stops the managed service if it is running, reporting
-// whether it did. A platform without service support has nothing to stop.
+// stopRunningService stops the managed service, reporting whether it was
+// running. An installed service is stopped even when it has no process, since
+// launchd may be about to relaunch it after a crash.
 func stopRunningService() (bool, error) {
 	svc, err := newPlatformService()
 	if errors.Is(err, platform.ErrUnsupported) {
@@ -73,13 +74,13 @@ func stopRunningService() (bool, error) {
 		return false, err
 	}
 	status, err := svc.Status()
-	if err != nil || status.State != platform.StateRunning {
+	if err != nil || status.State == platform.StateNotInstalled {
 		return false, err
 	}
 	if err := svc.Stop(); err != nil {
 		return false, err
 	}
-	return true, nil
+	return status.State == platform.StateRunning, nil
 }
 
 func reportLogout(cmd *cobra.Command, keys []credstore.RemovedKey, stopped bool) {
@@ -96,7 +97,9 @@ func reportLogout(cmd *cobra.Command, keys []credstore.RemovedKey, stopped bool)
 	}
 	outln(w, "Run `burndown-cli login` to sign back in.")
 	if stopped {
-		outln(w, "Then run `burndown-cli service start` to resume collecting.")
+		outln(w, "Then run `burndown-cli service start` to resume collecting.\n"+
+			"If you are not signing back in, run `burndown-cli service uninstall`, or the\n"+
+			"service will start again at your next macOS login.")
 	}
 }
 

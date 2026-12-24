@@ -279,6 +279,11 @@ func persistLogin(
 	cfg.CollectorID = out.CollectorID
 	cfg.Policy = out.Policy
 	cfg.KeyExpiresAt = stringOrEmpty(out.KeyExpiresAt)
+	// The rest describes the previous key: a leftover pending key would replace
+	// the new one, and logout would name the wrong key to revoke.
+	cfg.KeyID, cfg.PendingKeyID = 0, 0
+	cfg.PendingKey, cfg.PendingKeyExpires, cfg.OldKeyValidUntil = "", "", ""
+	cfg.LastRotationAt, cfg.RotationFailures, cfg.AuthReason = "", 0, ""
 	return store.Save(cfg)
 }
 
