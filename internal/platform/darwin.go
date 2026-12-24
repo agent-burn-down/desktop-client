@@ -80,6 +80,15 @@ func (s *darwinService) Install(port int) error {
 	return nil
 }
 
+// InstalledPort reads the port from the plist on disk.
+func (s *darwinService) InstalledPort() (int, bool) {
+	data, err := os.ReadFile(s.plistPath)
+	if err != nil {
+		return 0, false
+	}
+	return plistPort(data)
+}
+
 // Uninstall boots out the job (if loaded) and removes the plist. Uninstalling
 // when nothing is installed is a friendly no-op.
 func (s *darwinService) Uninstall() error {

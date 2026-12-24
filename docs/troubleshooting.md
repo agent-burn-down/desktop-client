@@ -33,8 +33,16 @@ To use a different port, point both the agents and the daemon at it:
 
 ```
 burndown-cli setup --port <port>
-burndown-cli serve --port <port>
+burndown-cli service install --port <port>
 ```
+
+`setup` never changes a value that is already set. If Claude Code is already
+configured, first remove `OTEL_EXPORTER_OTLP_ENDPOINT` from `env` in
+`~/.claude/settings.json`, or it keeps exporting to the old port.
+
+To run in the foreground instead of as a service, use
+`burndown-cli serve --port <port>`. That does not move the background service;
+only `service install --port` does.
 
 ## Key rejected
 

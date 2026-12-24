@@ -68,7 +68,8 @@ type Daemon struct {
 }
 
 // New builds the daemon: logger, counters, queue, filter, api client, uploader,
-// and receiver wired to the pipeline handler. The caller owns Run and Close.
+// and receiver wired to the pipeline handler. The caller owns Run, or Close
+// if it will not Run.
 func New(opts Options) (*Daemon, error) {
 	dir, err := config.Dir()
 	if err != nil {
