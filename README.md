@@ -274,6 +274,7 @@ older than the retention window are pruned automatically.
 | Command | Purpose |
 |---------|---------|
 | `login` | Register this machine with a collector key and save credentials |
+| `logout` | Remove the collector key from this machine (does not revoke it on the server) |
 | `register` | Re-register this machine and refresh collector id and policy |
 | `setup` | Configure Claude Code, Codex, and Copilot CLI to export telemetry to the collector |
 | `serve` | Run the collector daemon (receiver, normalize, filter, queue, upload) |
@@ -291,7 +292,22 @@ Run any command with `--help` for its flags. `serve`, `status`, `send-test`, and
 
 Remove the collector fully in four steps.
 
-1. Remove the background service:
+1. Remove your collector key, while the binary is still installed:
+
+   ```
+   burndown-cli logout
+   ```
+
+   This stops the background service and deletes the key from the macOS login
+   keychain (or from `config.json` if `doctor` reported the file fallback).
+   `rm -rf ~/.burndown` alone does not remove a key held in the keychain.
+
+   Logout is local. The key is org-scoped and stays valid on the server until it
+   expires (up to 90 days) unless an org admin revokes it in the dashboard.
+   Queued telemetry in `~/.burndown` is left alone; if you sign in again instead
+   of uninstalling, it uploads with the new key.
+
+2. Remove the background service:
 
    ```
    burndown-cli service uninstall
@@ -299,22 +315,6 @@ Remove the collector fully in four steps.
 
    This boots out the launchd job and deletes
    `~/Library/LaunchAgents/com.agentburndown.collector.plist`.
-
-2. Remove your collector key from the macOS login keychain. On a machine with a
-   working keychain, `~/.burndown/config.json` does **not** hold the key —
-   `rm -rf ~/.burndown` alone leaves it live in the keychain until it expires
-   (up to 90 days), and it is org-scoped, so it stays usable for ingest until
-   then:
-
-   ```
-   security delete-generic-password -s com.agentburndown.burndown-cli -a collector_key
-   security delete-generic-password -s com.agentburndown.burndown-cli -a pending_key
-   ```
-
-   The second command only matters if a key rotation was in progress; it exits
-   non-zero and prints "could not be found" harmlessly otherwise. If `doctor`
-   reported the plaintext file fallback instead of the keychain, this step is a
-   no-op and can be skipped.
 
 3. Remove the local state, which includes the config file, the queue database,
    and the service logs:
@@ -358,8 +358,9 @@ Remove the collector fully in four steps.
 **Downgrading.** A pre-credstore build (before the collector key moved into the
 keychain) does not know to read it from there: it looks at `config.json`, finds
 no `collector_key`, and behaves as if you never logged in — while the old key
-stays live in the keychain until it expires. Run `burndown-cli login` again
-after downgrading, and follow step 2 above if you also want the old key gone.
+stays live in the keychain until it expires. Run `burndown-cli logout` before
+downgrading, then `burndown-cli login` with the older build. If you have already
+downgraded, upgrade again and run `burndown-cli logout` to remove the old key.
 
 ## Troubleshooting
 
