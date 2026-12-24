@@ -33,8 +33,12 @@ To use a different port, point both the agents and the daemon at it:
 
 ```
 burndown-cli setup --port <port>
+burndown-cli service install --port <port>   # or, in the foreground:
 burndown-cli serve --port <port>
 ```
+
+A manual `serve --port` does not move the background service. Only
+`service install --port` does.
 
 ## Key rejected
 

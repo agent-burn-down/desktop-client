@@ -41,6 +41,9 @@ type Service interface {
 	// Install writes the service definition, with a collector listening on port,
 	// and loads it. Installing over an existing definition replaces it.
 	Install(port int) error
+	// InstalledPort reports the port named in the installed service definition.
+	// It is false when there is none, or it cannot be read.
+	InstalledPort() (int, bool)
 	// Uninstall stops the service and removes its definition. Uninstalling when
 	// nothing is installed is a no-op.
 	Uninstall() error

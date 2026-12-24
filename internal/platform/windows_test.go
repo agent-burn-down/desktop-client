@@ -82,6 +82,16 @@ func TestInstallRegistersServeOnPort(t *testing.T) {
 	}
 }
 
+func TestInstalledPortIsUnknownOnWindows(t *testing.T) {
+	svc, err := newWindowsService()
+	if err != nil {
+		t.Fatalf("newWindowsService: %v", err)
+	}
+	if port, ok := svc.InstalledPort(); ok {
+		t.Errorf("InstalledPort = %d, true; the SCM config is not read", port)
+	}
+}
+
 func TestNewWindowsServiceImplementsService(t *testing.T) {
 	svc, err := newWindowsService()
 	if err != nil {

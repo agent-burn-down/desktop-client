@@ -42,11 +42,16 @@ type fakeSetupService struct {
 	startCalls int
 	// installed is the port each Install call was given.
 	installed []int
+	// installedPort is the port in the service definition; 0 means none.
+	installedPort int
 }
 
 func (f *fakeSetupService) Install(port int) error {
 	f.installed = append(f.installed, port)
 	return nil
+}
+func (f *fakeSetupService) InstalledPort() (int, bool) {
+	return f.installedPort, f.installedPort != 0
 }
 func (f *fakeSetupService) Uninstall() error { return nil }
 func (f *fakeSetupService) Start() error {

@@ -85,6 +85,10 @@ func (s *windowsService) Install(port int) error {
 	return nil
 }
 
+// InstalledPort is unknown here: kardianos does not expose the arguments the SCM
+// registered, so callers fall back to the port the collector saved.
+func (s *windowsService) InstalledPort() (int, bool) { return 0, false }
+
 // Uninstall stops the service and removes its registration. Uninstalling when
 // nothing is installed is a friendly no-op.
 func (s *windowsService) Uninstall() error {

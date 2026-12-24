@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"sync"
 )
 
@@ -23,6 +24,13 @@ func (d *Daemon) Run(ctx context.Context) error {
 	<-ctx.Done()
 	d.logger.Info("shutdown signal received; draining")
 	return d.drain(&wg)
+}
+
+// Close releases a daemon that will not be Run.
+func (d *Daemon) Close() error {
+	ctx, cancel := context.WithTimeout(context.Background(), drainTimeout)
+	defer cancel()
+	return errors.Join(d.receiver.Shutdown(ctx), d.close())
 }
 
 // drain performs an ordered graceful shutdown: stop the receiver (letting
