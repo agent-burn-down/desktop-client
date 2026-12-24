@@ -4,6 +4,37 @@ All notable changes to `burndown-cli` are documented here.
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-24
+
+### Added
+
+- `burndown-cli logout` removes the collector key from this machine. It stops the
+  background service, deletes the keychain entries, and prints the prefix of each
+  key it found so an org admin can revoke it. It doesn't revoke the key on the
+  server (#71).
+- On macOS, a rejected collector key shows a notification that says to run
+  `burndown-cli login`, at most once a day while uploads are paused (#99).
+- Events deleted from a full queue before they were uploaded are counted. The
+  total survives restarts and is shown in `status`, `doctor` and `/healthz`, and
+  the log warns when it grows (#99).
+
+### Changed
+
+- `serve` without `--port` uses the port the collector last used instead of
+  always 8765 (#101).
+- `doctor` warns when 40,000 of the 50,000 queued events are waiting (#99).
+- Events that are being uploaded are the last to be deleted from a full
+  queue (#99).
+
+### Fixed
+
+- Running `serve` once by hand no longer moves the background service to another
+  port at the next upgrade. `service install`, `service start` and `setup` use the
+  port the service was installed with (#101).
+- `serve` saves its port only after it has bound it (#101).
+- `login` clears the previous key's rotation state, so a leftover pending key
+  can't replace the new one (#71).
+
 ## [0.10.2] - 2026-12-23
 
 ### Fixed
