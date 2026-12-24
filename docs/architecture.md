@@ -47,8 +47,10 @@ uses `~/.codex/sessions/**/*.jsonl` and archived sessions; Claude Code uses
 read. The latest working directory is preferred, Git worktrees are collapsed to
 their common repository, known agent worktree layouts are collapsed even after
 deletion, and non-Git directories use their directory name as the project key.
-Only that project label is attached before queueing. Missing or unreadable
-metadata leaves `repo` unset and does not drop the event.
+Only that project label and a `repo_key` (see
+[Repository identity](privacy.md#repository-identity)) are attached before
+queueing. Missing or unreadable metadata leaves both unset and does not drop the
+event.
 
 **filter** — drops events that are not worth uploading and enforces the metadata
 contract before anything reaches the queue.

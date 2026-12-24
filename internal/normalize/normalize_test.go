@@ -318,7 +318,7 @@ func TestCodexErrorMessageAliasAndPrivacy(t *testing.T) {
 	}
 }
 
-func TestNormalizedEventHasAll20Keys(t *testing.T) {
+func TestNormalizedEventHasAll21Keys(t *testing.T) {
 	events, _ := NormalizeLogBatch(realisticPayload, "test-repo")
 	raw, err := json.Marshal(events[0])
 	if err != nil {
@@ -333,7 +333,7 @@ func TestNormalizedEventHasAll20Keys(t *testing.T) {
 		"mcp_server", "mcp_tool", "mcp_server_tool_count", "mcp_schema_tokens", "skill_name",
 		"tool_success", "tool_duration_ms", "cost_usd", "input_tokens",
 		"output_tokens", "cache_read_tokens", "cache_create_tokens",
-		"repo", "error_message",
+		"repo", "repo_key", "error_message",
 	}
 	if len(m) != len(want) {
 		t.Fatalf("got %d keys, want %d: %v", len(m), len(want), m)
