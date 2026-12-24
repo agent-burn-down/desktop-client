@@ -126,7 +126,7 @@ func finishDeviceLogin(
 	if err != nil {
 		return err
 	}
-	if err := persistLogin(store, in.apiURL, dt.CollectorKey, dt.UserEmail, machine, out); err != nil {
+	if err := persistLogin(store, in.apiURL, machine, dt, out); err != nil {
 		return err
 	}
 	outf(cmd.OutOrStdout(),
@@ -263,7 +263,7 @@ func requireRegisterable(cfg *config.Config) error {
 // persistLogin loads any existing config (to keep unknown fields), overwrites
 // the known credential fields, and saves.
 func persistLogin(
-	store config.Store, apiURL, key, email, machine string, out *api.RegisterOut,
+	store config.Store, apiURL, machine string, dt *api.DeviceToken, out *api.RegisterOut,
 ) error {
 	cfg, err := store.Load()
 	if err != nil {
@@ -273,16 +273,17 @@ func persistLogin(
 		cfg = &config.Config{}
 	}
 	cfg.APIURL = apiURL
-	cfg.CollectorKey = key
-	cfg.UserEmail = email
+	cfg.CollectorKey = dt.CollectorKey
+	cfg.KeyID = dt.KeyID
+	cfg.UserEmail = dt.UserEmail
 	cfg.Machine = machine
 	cfg.CollectorID = out.CollectorID
 	cfg.Policy = out.Policy
 	cfg.KeyExpiresAt = stringOrEmpty(out.KeyExpiresAt)
 	// The rest describes the previous key: a leftover pending key would replace
-	// the new one, and logout would name the wrong key to revoke.
-	cfg.KeyID, cfg.PendingKeyID = 0, 0
+	// the new one.
 	cfg.PendingKey, cfg.PendingKeyExpires, cfg.OldKeyValidUntil = "", "", ""
+	cfg.PendingKeyID = 0
 	cfg.LastRotationAt, cfg.RotationFailures, cfg.AuthReason = "", 0, ""
 	return store.Save(cfg)
 }

@@ -303,7 +303,7 @@ Remove the collector fully in four steps.
    `rm -rf ~/.burndown` alone does not remove a key held in the keychain.
 
    Logout is local. The key is org-scoped and stays valid on the server until it
-   expires (up to 90 days) unless an org admin revokes it in the dashboard.
+   expires (after 90 days by default) unless an org admin revokes it in the dashboard.
    Queued telemetry in `~/.burndown` is left alone; if you sign in again instead
    of uninstalling, it uploads with the new key.
 

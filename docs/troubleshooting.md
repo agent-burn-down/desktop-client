@@ -127,8 +127,8 @@ rm -rf ~/.burndown
 Run `logout` first. It stops the service and removes the collector key, which on
 a machine with a working keychain lives in the macOS login keychain, so
 `rm -rf ~/.burndown` alone does not remove it. The key is not revoked: it stays
-valid on the server until it expires (up to 90 days) unless an org admin revokes
-it in the dashboard.
+valid on the server until it expires (after 90 days by default) unless an org
+admin revokes it in the dashboard.
 
 `logout` itself leaves queued telemetry in `~/.burndown` alone. To switch keys
 without losing it, skip the other two commands:

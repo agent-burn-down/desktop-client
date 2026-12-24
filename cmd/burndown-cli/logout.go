@@ -91,8 +91,8 @@ func reportLogout(cmd *cobra.Command, keys []credstore.RemovedKey, installed boo
 	} else {
 		outln(w, "Removed the collector key from this machine.")
 		printKeys(cmd, keys)
-		outln(w, "The key is still valid on the server until it expires (up to 90 days)\n"+
-			"unless an org admin revokes it in the dashboard.")
+		outln(w, "The key is still valid on the server until it expires (after 90 days\n"+
+			"by default) unless an org admin revokes it in the dashboard.")
 	}
 	outln(w, "Run `burndown-cli login` to sign back in.")
 	if installed {

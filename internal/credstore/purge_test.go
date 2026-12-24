@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/agent-burn-down/desktop-client/internal/config"
@@ -18,7 +19,8 @@ const loggedInConfig = `{"api_url":"https://api.example.com","machine":"laptop",
 "user_email":"u@example.com","key_id":7,"key_expires_at":"2027-01-01T00:00:00Z",
 "pending_key_id":8,"pending_key_expires_at":"2027-02-01T00:00:00Z",
 "old_key_valid_until":"2027-01-02T00:00:00Z","last_rotation_at":"2026-12-01T00:00:00Z",
-"rotation_failures":2,"auth_reason":"key_revoked"}`
+"rotation_failures":2,"auth_reason":"key_revoked","inventory_status":"current",
+"inventory_last_upload_at":"2026-12-24T00:00:00Z","inventory_item_count":3}`
 
 func seedRaw(t *testing.T, inner *config.FileStore, raw string) {
 	t.Helper()
@@ -46,7 +48,8 @@ func assertCredentialsCleared(t *testing.T, path string) {
 			}
 		case "key_id", "pending_key", "pending_key_id", "pending_key_expires_at",
 			"old_key_valid_until", "last_rotation_at", "rotation_failures",
-			"auth_reason", "credential_backend":
+			"auth_reason", "credential_backend", "inventory_status",
+			"inventory_last_upload_at", "inventory_item_count":
 			t.Errorf("%s still present: %s", field, raw)
 		}
 	}
@@ -110,7 +113,7 @@ func TestPurgeReportsWhatWasStored(t *testing.T) {
 		{name: "older key orphaned beside the file's key",
 			config:  `{"collector_key":"new","credential_backend":"keychain","key_id":7}`,
 			entries: map[Account]string{AccountActiveKey: "old"},
-			want:    []RemovedKey{{Key: "new", ID: 7}, {Key: "old"}}},
+			want:    []RemovedKey{{Key: "new"}, {Key: "old"}}},
 		{name: "same key in both places", config: `{"collector_key":"a","key_id":7}`,
 			entries: map[Account]string{AccountActiveKey: "a"},
 			want:    []RemovedKey{{Key: "a", ID: 7}}},
@@ -214,5 +217,21 @@ func TestPurgeReportsSaveFailure(t *testing.T) {
 
 	if !errors.Is(err, boom) || !slices.Equal(held, []RemovedKey{{Key: "a"}}) {
 		t.Errorf("Purge = (%+v, %v), want the key named and %v", held, err, boom)
+	}
+}
+
+// BURNDOWN_CONFIG_DIR forces the file backend, even when it names a directory
+// whose key is in the keychain.
+func TestPurgeRefusesAKeyTheFileBackendCannotReach(t *testing.T) {
+	inner := newFileInner(t)
+	seedRaw(t, inner, loggedInConfig)
+
+	_, err := (&Store{inner: inner, backend: fileBackend{}, forced: true}).Purge()
+
+	if err == nil || !strings.Contains(err.Error(), config.EnvConfigDir) {
+		t.Errorf("err = %v, want a failure naming %s", err, config.EnvConfigDir)
+	}
+	if raw, _ := os.ReadFile(inner.Path()); string(raw) != loggedInConfig {
+		t.Errorf("config changed though the key is still stored: %s", raw)
 	}
 }

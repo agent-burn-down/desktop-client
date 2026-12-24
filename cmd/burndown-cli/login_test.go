@@ -234,6 +234,9 @@ func TestDeviceLoginHappyPath(t *testing.T) {
 	if cfg.KeyExpiresAt != "2026-10-09T00:00:00Z" {
 		t.Errorf("key_expires_at = %q, want 2026-10-09T00:00:00Z", cfg.KeyExpiresAt)
 	}
+	if cfg.KeyID != 1 {
+		t.Errorf("key_id = %d, want 1, so logout can name the key to revoke", cfg.KeyID)
+	}
 	if mock.polls <= mock.pollsBeforeResolve {
 		t.Errorf("polls = %d, want more than %d (pending then approved)", mock.polls, mock.pollsBeforeResolve)
 	}
@@ -349,7 +352,8 @@ func TestLoginDropsThePreviousKeysState(t *testing.T) {
 	}
 
 	out := &api.RegisterOut{CollectorID: 42}
-	if err := persistLogin(store, "https://x", "new", "dev@example.com", "mac", out); err != nil {
+	dt := &api.DeviceToken{CollectorKey: "new", KeyID: 9, UserEmail: "dev@example.com"}
+	if err := persistLogin(store, "https://x", "mac", dt, out); err != nil {
 		t.Fatalf("persistLogin: %v", err)
 	}
 
@@ -360,7 +364,7 @@ func TestLoginDropsThePreviousKeysState(t *testing.T) {
 	if got.CollectorKey != "new" || got.CollectorID != 42 || got.ReceiverPort != 9001 {
 		t.Errorf("login result not saved over existing settings: %+v", got)
 	}
-	if got.KeyID != 0 || got.PendingKey != "" || got.PendingKeyID != 0 ||
+	if got.KeyID != 9 || got.PendingKey != "" || got.PendingKeyID != 0 ||
 		got.PendingKeyExpires != "" || got.OldKeyValidUntil != "" ||
 		got.LastRotationAt != "" || got.RotationFailures != 0 || got.AuthReason != "" {
 		t.Errorf("state from the previous key survived login: %+v", got)

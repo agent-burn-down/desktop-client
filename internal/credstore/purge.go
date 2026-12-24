@@ -28,6 +28,10 @@ func (s *Store) Purge() ([]RemovedKey, error) {
 	if loadErr != nil {
 		cfg = &config.Config{}
 	}
+	if cfg.CredentialBackend == BackendKeychain && s.backend.Name() != BackendKeychain {
+		return nil, fmt.Errorf("the collector key is in the OS keychain, which cannot be "+
+			"reached here; unset %s if it is set, then try again", config.EnvConfigDir)
+	}
 	keys := s.storedKeys(cfg)
 	err := errors.Join(s.backend.Delete(AccountActiveKey), s.backend.Delete(AccountPendingKey))
 	if err != nil {
@@ -56,8 +60,9 @@ func (s *Store) storedKeys(cfg *config.Config) []RemovedKey {
 }
 
 // keysFor reports the keys held for one account. A downgrade can leave an older
-// key in the backend beside the file's; id describes the file's. An unreadable
-// entry is reported without its key, since it cannot be shown to be absent.
+// key in the backend beside the file's, and then id could belong to either, so
+// neither is given one. An unreadable entry is reported without its key, since
+// it cannot be shown to be absent.
 func (s *Store) keysFor(account Account, plaintext string, id int64, expected bool) []RemovedKey {
 	secret, found, err := s.backend.Get(account)
 	if plaintext == "" {
@@ -66,11 +71,10 @@ func (s *Store) keysFor(account Account, plaintext string, id int64, expected bo
 		}
 		return nil
 	}
-	keys := []RemovedKey{{Key: plaintext, ID: id}}
 	if found && secret != plaintext {
-		keys = append(keys, RemovedKey{Key: secret})
+		return []RemovedKey{{Key: plaintext}, {Key: secret}}
 	}
-	return keys
+	return []RemovedKey{{Key: plaintext, ID: id}}
 }
 
 // clearCredentials blanks every credential and registration field, keeping the
@@ -81,4 +85,5 @@ func clearCredentials(cfg *config.Config) {
 	cfg.KeyExpiresAt, cfg.PendingKeyExpires, cfg.OldKeyValidUntil = "", "", ""
 	cfg.LastRotationAt, cfg.RotationFailures = "", 0
 	cfg.AuthReason, cfg.UserEmail = "", ""
+	cfg.InventoryStatus, cfg.InventoryLastUploadAt, cfg.InventoryItemCount = "", "", 0
 }
