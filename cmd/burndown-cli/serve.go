@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os/signal"
 	"syscall"
@@ -34,10 +35,11 @@ func newServeCmd() *cobra.Command {
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return runServe(cmd.Context(), port, verbose)
+			return runServe(cmd.Context(), resolvePort(cmd, port), verbose)
 		},
 	}
-	cmd.Flags().IntVar(&port, "port", receiver.DefaultPort, "loopback port for the OTLP receiver")
+	cmd.Flags().IntVar(&port, "port", receiver.DefaultPort,
+		"loopback port for the OTLP receiver; if omitted, the port it last used")
 	cmd.Flags().BoolVar(&verbose, "verbose", false, "also log to stderr")
 	return cmd
 }
@@ -53,18 +55,30 @@ func runServe(ctx context.Context, port int, verbose bool) error {
 	if err != nil {
 		return err
 	}
-	if err := persistReceiverPort(store, cfg, port); err != nil {
-		return err
-	}
-	d, err := daemon.New(daemon.Options{
-		Config: cfg, Store: store, Port: port, Verbose: verbose, Notify: notifyUser,
-	})
+	d, err := startDaemon(store, cfg, port, verbose)
 	if err != nil {
 		return err
 	}
 	sigCtx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	return d.Run(sigCtx)
+}
+
+// startDaemon builds the daemon and saves its port only once the receiver holds
+// it, so a failed start cannot change where later commands look.
+func startDaemon(
+	store config.Store, cfg *config.Config, port int, verbose bool,
+) (*daemon.Daemon, error) {
+	d, err := daemon.New(daemon.Options{
+		Config: cfg, Store: store, Port: port, Verbose: verbose, Notify: notifyUser,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := persistReceiverPort(store, cfg, port); err != nil {
+		return nil, errors.Join(fmt.Errorf("save receiver port %d: %w", port, err), d.Close())
+	}
+	return d, nil
 }
 
 // loadServeConfig loads the collector config and verifies it is registered,
@@ -82,7 +96,7 @@ func loadServeConfig(store config.Store) (*config.Config, error) {
 	return cfg, nil
 }
 
-// persistReceiverPort records the port the receiver is starting on so
+// persistReceiverPort records the port the receiver is bound to so
 // `doctor`/`status` can find it later even when invoked without an explicit
 // --port. It is a no-op when the port has not changed, avoiding a redundant
 // config write on every restart.

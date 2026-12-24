@@ -148,9 +148,10 @@ restart it yourself.
 
 `service install` writes a launchd agent
 (`~/Library/LaunchAgents/com.agentburndown.collector.plist`) that starts the
-collector at login and restarts it if it crashes. The service keeps the port the
-collector last used (8765 if none is saved). To choose another, pass
-`--port <port>`, and give `setup` the same port so agents export to it.
+collector at login and restarts it if it crashes. Reinstalling keeps the port in
+the installed service definition; without one, it takes the port the collector
+last used, or 8765. To choose another, pass `--port <port>`, and give `setup` the
+same port so agents export to it.
 
 ```
 burndown-cli service install

@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"encoding/xml"
 	"fmt"
+	"strconv"
+	"strings"
 )
 
 // plistParams are the injected values a launchd plist is rendered from. Keeping
@@ -44,6 +46,50 @@ func renderPlist(p plistParams) []byte {
 	writeStringEntry(&b, "StandardErrorPath", p.StderrPath)
 	b.WriteString("</dict>\n</plist>\n")
 	return b.Bytes()
+}
+
+// plistNode is one child of the plist's top-level dict: a key or a value.
+type plistNode struct {
+	XMLName xml.Name
+	Text    string   `xml:",chardata"`
+	Strings []string `xml:"string"`
+}
+
+// plistPort returns the --port value in a plist's ProgramArguments.
+func plistPort(data []byte) (int, bool) {
+	var top struct {
+		Dict struct {
+			Nodes []plistNode `xml:",any"`
+		} `xml:"dict"`
+	}
+	if err := xml.Unmarshal(data, &top); err != nil {
+		return 0, false
+	}
+	nodes := top.Dict.Nodes
+	for i := 0; i+1 < len(nodes); i++ {
+		if nodes[i].XMLName.Local == "key" && nodes[i].Text == "ProgramArguments" {
+			return portArg(nodes[i+1].Strings)
+		}
+	}
+	return 0, false
+}
+
+// portArg reads --port from a command line, in either form. As for `serve`
+// itself, the last one wins.
+func portArg(args []string) (int, bool) {
+	value := ""
+	for i, arg := range args {
+		if arg == "--port" && i+1 < len(args) {
+			value = args[i+1]
+		} else if joined, ok := strings.CutPrefix(arg, "--port="); ok {
+			value = joined
+		}
+	}
+	port, err := strconv.Atoi(value)
+	if err != nil || port < 1 || port > 65535 {
+		return 0, false
+	}
+	return port, true
 }
 
 func writeStringEntry(b *bytes.Buffer, key, value string) {

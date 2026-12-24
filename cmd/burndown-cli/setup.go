@@ -116,7 +116,11 @@ func gatherPlans(cmd *cobra.Command, f *setupFlags) ([]agentPlan, error) {
 	if err != nil {
 		return nil, err
 	}
-	return buildPlans(out, t, resolvePort(cmd, f.port), token)
+	port := resolvePort(cmd, f.port)
+	if svc, err := newPlatformService(); err == nil {
+		port = servicePort(cmd, svc, f.port)
+	}
+	return buildPlans(out, t, port, token)
 }
 
 // resolveTargets runs detection and applies the force flags to decide which
