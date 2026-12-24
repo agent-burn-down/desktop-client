@@ -4,6 +4,8 @@ All notable changes to `burndown-cli` are documented here.
 
 ## [Unreleased]
 
+## [0.10.2] - 2026-12-23
+
 ### Fixed
 
 - `service install` keeps the collector on the port it last used instead of
