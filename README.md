@@ -385,7 +385,9 @@ running (check `burndown-cli service status`) or another process holds the port.
 Find it with `lsof -iTCP:8765 -sTCP:LISTEN`, or run the collector on another port
 and point setup at it: `burndown-cli setup --port <port>` and
 `burndown-cli service install --port <port>` (or `burndown-cli serve --port <port>`
-to run in the foreground).
+to run in the foreground). If Claude Code is already configured, remove
+`OTEL_EXPORTER_OTLP_ENDPOINT` from `~/.claude/settings.json` before running
+`setup`, which never changes a value that is already set.
 
 **Key rejected.** `login` reports `collector key rejected`. The device-issued
 key was revoked or expired before registration completed; run
