@@ -41,6 +41,28 @@ burndown-cli serve --port <port>
 `login` reports `collector key rejected`. The device-issued key was revoked or
 expired before registration completed; run `burndown-cli login` again.
 
+## Uploads paused
+
+The backend rejected the collector key (revoked, invalid, or expired). The
+collector stops uploading, keeps queueing locally, and on macOS shows a
+notification, repeated at most once a day until it recovers. `status` shows
+`auth: DEGRADED`. Run `burndown-cli login`; a running daemon picks up the new key
+within about five minutes and uploads the backlog.
+
+The notification comes from `osascript`, so macOS lists it under Script Editor in
+System Settings > Notifications. Check there if you never see it.
+
+## Events dropped
+
+The event queue holds 50,000 rows (and is capped at 100 MB). When it is full the
+collector deletes delivered history first, then the oldest events that were never
+uploaded. Those cannot be recovered. The number dropped is logged (at most hourly
+while it continues), kept across restarts, and shown as `evicted` in `status`, as
+`events_evicted` on `/healthz`, and in the `doctor` queue check.
+
+`doctor` warns when 40,000 events are waiting. Check for a rejected key (above),
+an unreachable backend, or a stopped collector.
+
 ## Agent not detected
 
 `setup` skips an agent it cannot detect (no config directory and no binary on

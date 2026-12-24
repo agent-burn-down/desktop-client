@@ -37,7 +37,7 @@ func (d *Daemon) drain(wg *sync.WaitGroup) error {
 	}
 	wg.Wait()
 	if rollups := d.filter.Flush(); len(rollups) > 0 {
-		if err := d.queue.Enqueue(rollups); err != nil {
+		if err := d.enqueue(rollups); err != nil {
 			d.logger.Error("final rollup enqueue failed", "err", err)
 		}
 	}

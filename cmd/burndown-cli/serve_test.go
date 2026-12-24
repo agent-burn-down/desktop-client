@@ -57,6 +57,9 @@ func TestLoadServeConfigIncomplete(t *testing.T) {
 	}
 }
 
+// No serve test may raise a real desktop notification.
+func init() { notifyUser = func(string) error { return nil } }
+
 // TestServeAttributesRealisticCodexOTel proves the production runServe path,
 // without a static repository override, resolves conversation.id from local
 // Codex 0.144.4-style session metadata before the event reaches the backend.

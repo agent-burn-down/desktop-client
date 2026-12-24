@@ -45,6 +45,7 @@ var knownFields = map[string]struct{}{
 	"last_rotation_at":         {},
 	"rotation_failures":        {},
 	"auth_reason":              {},
+	"auth_notified_at":         {},
 	"receiver_port":            {},
 	"receiver_token":           {},
 	"inventory_status":         {},
@@ -105,6 +106,9 @@ type Config struct {
 	// Degraded mode (key_revoked/key_invalid); empty while Active. Persisted
 	// so status/doctor are accurate even when the daemon is not running.
 	AuthReason string `json:"auth_reason,omitempty"`
+	// AuthNotifiedAt is when the user was last notified that uploads are
+	// paused, so a restart does not prompt again. Cleared on recovery.
+	AuthNotifiedAt string `json:"auth_notified_at,omitempty"`
 	// ReceiverPort is the loopback OTLP receiver port `serve` last started on.
 	// It lets `doctor`/`status` probe the right port when the daemon was
 	// started with a non-default --port (for example via a hand-edited

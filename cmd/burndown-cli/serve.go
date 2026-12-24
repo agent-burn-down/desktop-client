@@ -11,8 +11,13 @@ import (
 	"github.com/agent-burn-down/desktop-client/internal/config"
 	"github.com/agent-burn-down/desktop-client/internal/credstore"
 	"github.com/agent-burn-down/desktop-client/internal/daemon"
+	"github.com/agent-burn-down/desktop-client/internal/platform"
 	"github.com/agent-burn-down/desktop-client/internal/receiver"
 )
+
+// notifyUser is platform.Notify by a package var so tests can stub it, as with
+// openURL: `go test` must never raise a real notification.
+var notifyUser = platform.Notify
 
 // newServeCmd builds the `serve` subcommand that runs the collector daemon.
 func newServeCmd() *cobra.Command {
@@ -52,7 +57,7 @@ func runServe(ctx context.Context, port int, verbose bool) error {
 		return err
 	}
 	d, err := daemon.New(daemon.Options{
-		Config: cfg, Store: store, Port: port, Verbose: verbose,
+		Config: cfg, Store: store, Port: port, Verbose: verbose, Notify: notifyUser,
 	})
 	if err != nil {
 		return err
