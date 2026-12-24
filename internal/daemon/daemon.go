@@ -45,6 +45,8 @@ type Options struct {
 	Verbose   bool
 	Repo      string
 	CodexHome string
+	// Notify shows the user a desktop notification; nil disables it.
+	Notify func(message string) error
 }
 
 // Daemon is the composed collector process.
@@ -62,6 +64,7 @@ type Daemon struct {
 	traceSession *normalize.TraceSessions
 
 	retentionDays int
+	evictions     evictionLog
 
 	rollupMu   sync.Mutex
 	lastRollup time.Time
@@ -108,12 +111,14 @@ func assemble(opts Options, dir string, logger *slog.Logger, logFile io.Closer) 
 		traceSession:  normalize.NewTraceSessions(),
 		retentionDays: cfg.Retention(),
 		lastRollup:    time.Now(),
+		evictions:     newEvictionLog(q),
 	}
 	d.uploader = uploader.New(uploader.Config{
 		Client: client, Queue: q, Store: opts.Store, Counters: reg,
 		Logger: logger, CollectorID: cfg.CollectorID, Policy: cfg.Policy,
 		InventoryStatus:       cfg.InventoryStatus,
 		InventoryLastUploadAt: cfg.InventoryLastUploadAt,
+		Notify:                opts.Notify,
 	})
 	if err := d.startReceiver(opts.Port, cfg.ReceiverToken); err != nil {
 		_ = q.Close()
@@ -178,7 +183,7 @@ func (d *Daemon) ingestEvents(
 		d.logger.Error("session summary upsert failed", "err", err)
 	}
 	toEnqueue := append(kept, d.dueRollups()...)
-	if err := d.queue.Enqueue(toEnqueue); err != nil {
+	if err := d.enqueue(toEnqueue); err != nil {
 		d.counters.Add(counters.Errors, 1)
 		d.logger.Error("enqueue failed", "err", err)
 		return 0, len(events) + normDropped
@@ -270,12 +275,15 @@ func (d *Daemon) dueRollups() []api.NormalizedEvent {
 	return rollups
 }
 
-// countersSnapshot merges the shared registry with the live queue depth for the
-// receiver's /healthz response.
+// countersSnapshot merges the shared registry with the live queue depth and
+// eviction total for the receiver's /healthz response.
 func (d *Daemon) countersSnapshot() map[string]int64 {
 	snap := d.counters.Snapshot()
 	if depth, err := d.queue.Depth(); err == nil {
 		snap[counters.QueueDepth] = depth
+	}
+	if evicted, err := d.queue.Evicted(); err == nil {
+		snap[counters.EventsEvicted] = evicted
 	}
 	return snap
 }

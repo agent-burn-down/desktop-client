@@ -485,3 +485,53 @@ func TestCheckAgentsCopilot(t *testing.T) {
 		t.Errorf("token drift should fail: %+v", r)
 	}
 }
+
+func TestCheckQueueNearCapacity(t *testing.T) {
+	warnAt := queue.DefaultMaxRows * 8 / 10
+	tests := []struct {
+		name           string
+		depth, evicted int64
+		want           Status
+		wantDetail     string
+	}{
+		{"below threshold", warnAt - 1, 0, Pass, "depth 39999"},
+		{"at threshold", warnAt, 0, Warn, "depth 40000"},
+		{"past eviction alone passes", 3, 512, Pass, "512 undelivered events dropped"},
+		{"full and dropping", queue.DefaultMaxRows, 7, Warn, "7 undelivered events dropped"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newDoctor(t, Config{})
+			r := d.checkQueue(true, &healthz{Counters: map[string]int64{
+				counters.QueueDepth: tc.depth, counters.EventsEvicted: tc.evicted,
+			}})
+			if r.Status != tc.want || !strings.Contains(r.Detail, tc.wantDetail) {
+				t.Fatalf("got %s %q, want %s containing %q", r.Status, r.Detail, tc.want, tc.wantDetail)
+			}
+			if tc.want == Warn && !strings.Contains(r.Hint, "burndown-cli login") {
+				t.Errorf("hint = %q", r.Hint)
+			}
+			if tc.evicted == 0 && strings.Contains(r.Detail, "dropped so far") {
+				t.Errorf("detail mentions drops when none happened: %q", r.Detail)
+			}
+		})
+	}
+}
+
+func TestCheckQueueDaemonDownNearCapacity(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "queue.db")
+	q, err := queue.Open(dbPath, queue.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Overflow once so both a high depth and a drop count are on disk.
+	if err := q.Enqueue(make([]api.NormalizedEvent, queue.DefaultMaxRows+1)); err != nil {
+		t.Fatal(err)
+	}
+	_ = q.Close()
+
+	r := newDoctor(t, Config{QueuePath: dbPath}).checkQueue(false, nil)
+	if r.Status != Warn || !strings.Contains(r.Detail, "512 undelivered events dropped") {
+		t.Fatalf("got %s %q", r.Status, r.Detail)
+	}
+}

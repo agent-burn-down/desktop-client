@@ -250,3 +250,118 @@ func TestEvictionSacrificesAckedFirst(t *testing.T) {
 		t.Fatal("all pending rows evicted; undelivered backlog must outlive acked history")
 	}
 }
+
+func TestEvictedCountsOnlyUndeliveredRows(t *testing.T) {
+	q := openTemp(t, Options{MaxRows: 600})
+	ackAll(t, q, 300)
+	// 700 rows over a 600 cap: one round removes 512, 300 of them delivered.
+	if err := q.Enqueue(sampleEvents(400)); err != nil {
+		t.Fatal(err)
+	}
+	assertEvicted(t, q, 212)
+}
+
+// An upload in flight may still succeed, so its rows go last: evicting them would
+// report delivered events as dropped.
+func TestEvictionSparesEventsBeingUploaded(t *testing.T) {
+	q := openTemp(t, Options{MaxRows: 700})
+	if err := q.Enqueue(sampleEvents(700)); err != nil {
+		t.Fatal(err)
+	}
+	items, err := q.LeaseBatch(100, time.Minute)
+	if err != nil || len(items) != 100 {
+		t.Fatalf("leased %d (%v), want 100", len(items), err)
+	}
+	if err := q.Enqueue(sampleEvents(1)); err != nil {
+		t.Fatal(err)
+	}
+	s, err := q.Stats()
+	if err != nil || s.Leased != 100 || s.Evicted != 512 {
+		t.Fatalf("stats = %+v, %v; want 100 leased and 512 evicted", s, err)
+	}
+}
+
+func TestEvictingDeliveredHistoryIsNotReportedAsLoss(t *testing.T) {
+	q := openTemp(t, Options{MaxRows: 600})
+	ackAll(t, q, 600)
+	if err := q.Enqueue(sampleEvents(100)); err != nil {
+		t.Fatal(err)
+	}
+	assertEvicted(t, q, 0)
+}
+
+func TestEvictedSurvivesReopenAndAccumulates(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "queue.db")
+	// A cap below evictChunk means one overflow evicts every row.
+	for _, want := range []int64{11, 22} {
+		q, err := Open(path, Options{MaxRows: 10})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := q.Enqueue(sampleEvents(11)); err != nil {
+			t.Fatal(err)
+		}
+		assertEvicted(t, q, want)
+		_ = q.Close()
+	}
+}
+
+// TestExistingDatabaseGainsCounterTable covers upgrading a queue.db written
+// before the eviction total was persisted.
+func TestExistingDatabaseGainsCounterTable(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "queue.db")
+	old, err := Open(path, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.db.Exec("DROP TABLE queue_counters"); err != nil {
+		t.Fatal(err)
+	}
+	_ = old.Close()
+
+	ro, err := OpenReadOnly(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := ro.Stats()
+	if err != nil || s.Evicted != 0 {
+		t.Fatalf("read-only stats on old db = %+v, %v; want 0 evicted and no error", s, err)
+	}
+	_ = ro.Close()
+
+	q, err := Open(path, Options{MaxRows: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = q.Close() }()
+	if err := q.Enqueue(sampleEvents(11)); err != nil {
+		t.Fatal(err)
+	}
+	assertEvicted(t, q, 11)
+}
+
+func ackAll(t *testing.T, q *Queue, n int) {
+	t.Helper()
+	if err := q.Enqueue(sampleEvents(n)); err != nil {
+		t.Fatal(err)
+	}
+	items, err := q.LeaseBatch(n, time.Minute)
+	if err != nil || len(items) != n {
+		t.Fatalf("leased %d (%v), want %d", len(items), err, n)
+	}
+	if err := q.Ack(idsOf(items)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertEvicted(t *testing.T, q *Queue, want int64) {
+	t.Helper()
+	got, err := q.Evicted()
+	if err != nil || got != want {
+		t.Fatalf("Evicted() = %d, %v; want %d", got, err, want)
+	}
+	s, err := q.Stats()
+	if err != nil || s.Evicted != want {
+		t.Fatalf("Stats().Evicted = %d, %v; want %d", s.Evicted, err, want)
+	}
+}
