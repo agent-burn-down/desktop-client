@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/agent-burn-down/desktop-client/internal/config"
+	"github.com/agent-burn-down/desktop-client/internal/credstore"
 	"github.com/agent-burn-down/desktop-client/internal/receiver"
 )
 
@@ -68,5 +69,24 @@ func TestResolvePortMissingConfigFallsBackToFlag(t *testing.T) {
 	cmd := newStatusCmd()
 	if got := resolvePort(cmd, receiver.DefaultPort); got != receiver.DefaultPort {
 		t.Errorf("resolvePort() = %d, want default %d", got, receiver.DefaultPort)
+	}
+}
+
+// The port is not a secret: a config whose collector key is held by an
+// unavailable keychain must still yield it. EnvConfigDir forces credstore's
+// file backend, so the key reads as lost without touching the real keychain.
+func TestPersistedPortIgnoresUnavailableKeychain(t *testing.T) {
+	t.Setenv(config.EnvConfigDir, t.TempDir())
+	store, err := config.NewFileStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{ReceiverPort: 8766, CredentialBackend: credstore.BackendKeychain}
+	if err := store.Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	if port, ok := persistedPort(); !ok || port != 8766 {
+		t.Errorf("persistedPort() = %d, %t; want 8766, true", port, ok)
 	}
 }

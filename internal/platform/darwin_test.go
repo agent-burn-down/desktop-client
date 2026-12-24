@@ -98,7 +98,7 @@ func newTestService(t *testing.T, r commandRunner) *darwinService {
 func TestInstallWritesPlistAndBootstraps(t *testing.T) {
 	r := &fakeRunner{printErr: errors.New("not loaded")}
 	s := newTestService(t, r)
-	if err := s.Install(); err != nil {
+	if err := s.Install(8765); err != nil {
 		t.Fatalf("Install: %v", err)
 	}
 	data, err := os.ReadFile(s.plistPath)
@@ -121,10 +121,42 @@ func TestInstallWritesPlistAndBootstraps(t *testing.T) {
 	}
 }
 
+func TestInstallPlistRunsServeOnPort(t *testing.T) {
+	tests := []struct {
+		name string
+		port int
+		want string
+	}{
+		{"custom", 8766, "8766"},
+		{"default", 8765, "8765"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newTestService(t, &fakeRunner{printErr: errors.New("not loaded")})
+			if err := s.Install(tc.port); err != nil {
+				t.Fatalf("Install: %v", err)
+			}
+			data, err := os.ReadFile(s.plistPath)
+			if err != nil {
+				t.Fatalf("plist not written: %v", err)
+			}
+			want := "<key>ProgramArguments</key>\n\t<array>\n" +
+				"\t\t<string>/usr/local/bin/burndown-cli</string>\n" +
+				"\t\t<string>serve</string>\n" +
+				"\t\t<string>--port</string>\n" +
+				"\t\t<string>" + tc.want + "</string>\n" +
+				"\t</array>\n"
+			if !strings.Contains(string(data), want) {
+				t.Errorf("plist ProgramArguments, want:\n%s\ngot plist:\n%s", want, data)
+			}
+		})
+	}
+}
+
 func TestInstallReplacesWhenAlreadyLoaded(t *testing.T) {
 	r := &fakeRunner{printOut: runningPrint, unloadAfter: 2} // loaded, slow to drain
 	s := newTestService(t, r)
-	if err := s.Install(); err != nil {
+	if err := s.Install(8765); err != nil {
 		t.Fatalf("Install: %v", err)
 	}
 	want := []string{"print", "bootout", "print", "print", "print", "bootstrap"}
@@ -136,7 +168,7 @@ func TestInstallReplacesWhenAlreadyLoaded(t *testing.T) {
 func TestInstallFailsWhenOldJobNeverUnloads(t *testing.T) {
 	r := &fakeRunner{printOut: runningPrint, unloadAfter: -1}
 	s := newTestService(t, r)
-	if err := s.Install(); err == nil {
+	if err := s.Install(8765); err == nil {
 		t.Fatal("expected Install error when the old job stays loaded")
 	}
 	if containsStr(r.subcommands(), "bootstrap") {
@@ -150,7 +182,7 @@ func TestInstallBootstrapFailure(t *testing.T) {
 		failOn:   map[string]error{"bootstrap": errors.New("boom")},
 	}
 	s := newTestService(t, r)
-	if err := s.Install(); err == nil {
+	if err := s.Install(8765); err == nil {
 		t.Fatal("expected Install error on bootstrap failure")
 	}
 }

@@ -17,10 +17,10 @@ type fakeService struct {
 	statusErr error
 }
 
-func (f *fakeService) Install() error   { return nil }
-func (f *fakeService) Uninstall() error { return nil }
-func (f *fakeService) Start() error     { return nil }
-func (f *fakeService) Stop() error      { return nil }
+func (f *fakeService) Install(int) error { return nil }
+func (f *fakeService) Uninstall() error  { return nil }
+func (f *fakeService) Start() error      { return nil }
+func (f *fakeService) Stop() error       { return nil }
 func (f *fakeService) Status() (platform.Status, error) {
 	return f.status, f.statusErr
 }

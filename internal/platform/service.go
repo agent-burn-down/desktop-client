@@ -3,6 +3,7 @@ package platform
 import (
 	"errors"
 	"fmt"
+	"strconv"
 )
 
 // Label is the launchd job label for the collector service. It doubles as the
@@ -38,9 +39,9 @@ type Status struct {
 // service. Implementations are OS-specific; the interface is shaped so a
 // Windows service backend can be added without changing callers.
 type Service interface {
-	// Install writes the service definition and loads it. Installing over an
-	// existing definition replaces it.
-	Install() error
+	// Install writes the service definition, with a collector listening on port,
+	// and loads it. Installing over an existing definition replaces it.
+	Install(port int) error
 	// Uninstall stops the service and removes its definition. Uninstalling when
 	// nothing is installed is a no-op.
 	Uninstall() error
@@ -50,6 +51,12 @@ type Service interface {
 	Stop() error
 	// Status reports the current lifecycle state.
 	Status() (Status, error)
+}
+
+// serveArgs are the arguments the service runs the collector with. The port is
+// always explicit, so a reinstall cannot move the collector to the default.
+func serveArgs(port int) []string {
+	return []string{"serve", "--port", strconv.Itoa(port)}
 }
 
 // String renders a Status for humans, appending the PID when running.

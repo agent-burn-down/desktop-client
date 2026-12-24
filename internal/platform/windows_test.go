@@ -4,6 +4,7 @@ package platform
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/kardianos/service"
@@ -43,6 +44,41 @@ func TestToState(t *testing.T) {
 				t.Errorf("toState PID = %d, want 0 (SCM exposes no PID)", got.PID)
 			}
 		})
+	}
+}
+
+// fakeSCM stands in for the service control manager, recording the arguments
+// in the config at the moment the service is registered.
+type fakeSCM struct {
+	service.Service
+	cfg        *service.Config
+	registered []string
+}
+
+func (f *fakeSCM) Status() (service.Status, error) {
+	return service.StatusUnknown, service.ErrNotInstalled
+}
+
+func (f *fakeSCM) Install() error {
+	f.registered = slices.Clone(f.cfg.Arguments)
+	return nil
+}
+
+func (f *fakeSCM) Start() error { return nil }
+
+func TestInstallRegistersServeOnPort(t *testing.T) {
+	svc, err := newWindowsService()
+	if err != nil {
+		t.Fatalf("newWindowsService: %v", err)
+	}
+	scm := &fakeSCM{cfg: svc.cfg}
+	svc.svc = scm
+
+	if err := svc.Install(8766); err != nil {
+		t.Fatalf("Install: %v", err)
+	}
+	if want := []string{"serve", "--port", "8766"}; !slices.Equal(scm.registered, want) {
+		t.Errorf("registered arguments = %q, want %q", scm.registered, want)
 	}
 }
 

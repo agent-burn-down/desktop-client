@@ -187,7 +187,9 @@ the exact variables.
 
 `service install` writes a launchd agent
 (`~/Library/LaunchAgents/com.agentburndown.collector.plist`) that starts the
-collector at login and restarts it if it crashes.
+collector at login and restarts it if it crashes. The service keeps the port the
+collector last used (8765 if none is saved). To choose another, pass
+`--port <port>`, and give `setup` the same port so agents export to it.
 
 ```
 burndown-cli service install

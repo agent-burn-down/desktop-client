@@ -64,8 +64,8 @@ func (s *darwinService) target() string { return fmt.Sprintf("gui/%d/%s", s.uid,
 
 // Install writes the plist and bootstraps the job, replacing any prior load so
 // a repeat install is idempotent.
-func (s *darwinService) Install() error {
-	if err := s.writePlist(); err != nil {
+func (s *darwinService) Install(port int) error {
+	if err := s.writePlist(port); err != nil {
 		return err
 	}
 	if s.loaded() {
@@ -162,7 +162,7 @@ func (s *darwinService) waitUnloaded() error {
 }
 
 // writePlist creates the LaunchAgents and log directories and writes the plist.
-func (s *darwinService) writePlist() error {
+func (s *darwinService) writePlist(port int) error {
 	if err := os.MkdirAll(filepath.Dir(s.plistPath), launchAgentsDirPerm); err != nil {
 		return fmt.Errorf("create LaunchAgents dir: %w", err)
 	}
@@ -172,7 +172,7 @@ func (s *darwinService) writePlist() error {
 	data := renderPlist(plistParams{
 		Label:      Label,
 		Program:    s.program,
-		Args:       []string{"serve"},
+		Args:       serveArgs(port),
 		StdoutPath: s.stdoutPath,
 		StderrPath: s.stderrPath,
 	})

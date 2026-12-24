@@ -19,11 +19,6 @@ var (
 	collectorStartPoll    = 250 * time.Millisecond
 )
 
-// servicePort is where the service listens: its plist runs `serve` without
-// --port, whatever port a manual `serve` last saved in config. A variable so
-// tests can point it at a fake collector.
-var servicePort = receiver.DefaultPort
-
 // newServiceCmd builds the `service` command group for managing the collector
 // as an OS background service (launchd on macOS).
 func newServiceCmd() *cobra.Command {
@@ -36,7 +31,7 @@ func newServiceCmd() *cobra.Command {
 		Args: cobra.NoArgs,
 	}
 	cmd.AddCommand(
-		serviceAction("install", "Install and load the background service", svcInstall),
+		newServiceInstallCmd(),
 		serviceAction("uninstall", "Stop and remove the background service", svcUninstall),
 		serviceAction("start", "Start (or restart) the background service", svcStart),
 		serviceAction("stop", "Stop the background service without removing it", svcStop),
@@ -66,11 +61,28 @@ func serviceAction(
 	}
 }
 
-func svcInstall(cmd *cobra.Command, svc platform.Service) error {
-	if err := svc.Install(); err != nil {
+// newServiceInstallCmd builds `service install`, the one action taking a flag.
+func newServiceInstallCmd() *cobra.Command {
+	var port int
+	cmd := serviceAction("install", "Install and load the background service",
+		func(cmd *cobra.Command, svc platform.Service) error {
+			return svcInstall(cmd, svc, port)
+		})
+	cmd.Flags().IntVar(&port, "port", receiver.DefaultPort,
+		"loopback port for the collector; if omitted, the port it last used")
+	return cmd
+}
+
+func svcInstall(cmd *cobra.Command, svc platform.Service, flagPort int) error {
+	if cmd.Flags().Changed("port") && !validPort(flagPort) {
+		return fmt.Errorf("invalid --port %d: choose a port from 1 to 65535", flagPort)
+	}
+	port := resolvePort(cmd, flagPort)
+	if err := svc.Install(port); err != nil {
 		return err
 	}
-	if err := waitForCollector(cmd.Context(), svc); err != nil {
+	installed := func() int { return port }
+	if err := waitForCollector(cmd.Context(), svc, installed); err != nil {
 		return err
 	}
 	outln(cmd.OutOrStdout(), "Service installed and loaded.")
@@ -80,12 +92,14 @@ func svcInstall(cmd *cobra.Command, svc platform.Service) error {
 // waitForCollector blocks until the collector answers /healthz. launchd accepts
 // a job before its process is known to run, so a loaded service is not proof
 // that anything is being collected. It also requires the job to be running,
-// because a `serve` started by hand could be the one answering.
-func waitForCollector(ctx context.Context, svc platform.Service) error {
+// because a `serve` started by hand could be the one answering. port is asked
+// before every probe, since a starting service may change the saved port.
+func waitForCollector(ctx context.Context, svc platform.Service, port func() int) error {
 	ctx, cancel := context.WithTimeout(ctx, collectorStartTimeout)
 	defer cancel()
 	for {
-		if _, err := probeHealthz(ctx, servicePort); err == nil {
+		probed := port()
+		if _, err := probeHealthz(ctx, probed); err == nil {
 			if status, err := svc.Status(); err == nil && status.State == platform.StateRunning {
 				return nil
 			}
@@ -94,7 +108,7 @@ func waitForCollector(ctx context.Context, svc platform.Service) error {
 		case <-ctx.Done():
 			return fmt.Errorf("service loaded, but its collector is not running and answering on "+
 				"127.0.0.1:%d after %s; run `burndown-cli doctor`",
-				servicePort, collectorStartTimeout)
+				probed, collectorStartTimeout)
 		case <-time.After(collectorStartPoll):
 		}
 	}
@@ -120,7 +134,9 @@ func svcStart(cmd *cobra.Command, svc platform.Service) error {
 	if err := svc.Start(); err != nil {
 		return err
 	}
-	if err := waitForCollector(cmd.Context(), svc); err != nil {
+	// Start leaves the plist alone, and its `serve` saves the plist's port.
+	saved := func() int { return resolvePort(cmd, receiver.DefaultPort) }
+	if err := waitForCollector(cmd.Context(), svc, saved); err != nil {
 		return err
 	}
 	outln(cmd.OutOrStdout(), "Service started.")
