@@ -187,9 +187,10 @@ the exact variables.
 
 `service install` writes a launchd agent
 (`~/Library/LaunchAgents/com.agentburndown.collector.plist`) that starts the
-collector at login and restarts it if it crashes. The service keeps the port the
-collector last used (8765 if none is saved). To choose another, pass
-`--port <port>`, and give `setup` the same port so agents export to it.
+collector at login and restarts it if it crashes. Reinstalling keeps the port in
+the installed service definition; without one, it takes the port the collector
+last used, or 8765. To choose another, pass `--port <port>`, and give `setup` the
+same port so agents export to it.
 
 ```
 burndown-cli service install
@@ -285,8 +286,9 @@ older than the retention window are pruned automatically.
 | `send-test` | Post a synthetic OTLP log to the local receiver and confirm it queued |
 
 Run any command with `--help` for its flags. `serve`, `status`, `send-test`, and
-`doctor` accept `--port` (default `8765`). `status`, `stats`, and `doctor` accept
-`--json` for machine-readable output.
+`doctor` accept `--port`; without it they use the port the collector last used,
+or 8765. `status`, `stats`, and `doctor` accept `--json` for machine-readable
+output.
 
 ## Uninstall
 
@@ -383,7 +385,10 @@ If you are running it in the foreground instead of as a service, use
 running (check `burndown-cli service status`) or another process holds the port.
 Find it with `lsof -iTCP:8765 -sTCP:LISTEN`, or run the collector on another port
 and point setup at it: `burndown-cli setup --port <port>` and
-`burndown-cli serve --port <port>`.
+`burndown-cli service install --port <port>` (or `burndown-cli serve --port <port>`
+to run in the foreground). If Claude Code is already configured, remove
+`OTEL_EXPORTER_OTLP_ENDPOINT` from `~/.claude/settings.json` before running
+`setup`, which never changes a value that is already set.
 
 **Key rejected.** `login` reports `collector key rejected`. The device-issued
 key was revoked or expired before registration completed; run

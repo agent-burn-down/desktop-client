@@ -206,13 +206,33 @@ func checkDaemon(daemonUp bool, port int) Result {
 		"run `burndown-cli service install` or `burndown-cli serve`")
 }
 
+// queueWarnDepth is the backlog at which doctor warns that eviction is near.
+const queueWarnDepth = queue.DefaultMaxRows * 8 / 10
+
+// queueResult warns on a nearly full queue. Past drops are reported in the
+// detail only, so they do not make doctor warn forever.
+func queueResult(detail string, depth, evicted int64) Result {
+	if evicted > 0 {
+		detail += fmt.Sprintf("; %d undelivered events dropped so far", evicted)
+	}
+	if depth < queueWarnDepth {
+		return pass("queue", detail)
+	}
+	return warn("queue",
+		fmt.Sprintf("%s; near the %d limit where the oldest are dropped",
+			detail, queue.DefaultMaxRows),
+		"if the key was rejected run `burndown-cli login`, "+
+			"else check the network and that the collector is running")
+}
+
 // checkQueue reports queue depth and integrity. When the daemon is up it reads
 // the depth from /healthz (the daemon holds the DB); when down it opens the DB
 // directly and runs an integrity check.
 func (d *Doctor) checkQueue(daemonUp bool, hz *healthz) Result {
 	if daemonUp {
-		return pass("queue",
-			fmt.Sprintf("depth %d (reported by daemon)", hz.Counters[counters.QueueDepth]))
+		depth := hz.Counters[counters.QueueDepth]
+		return queueResult(fmt.Sprintf("depth %d (reported by daemon)", depth),
+			depth, hz.Counters[counters.EventsEvicted])
 	}
 	if _, err := os.Stat(d.queuePath); errors.Is(err, os.ErrNotExist) {
 		return pass("queue", "no queue database yet")
@@ -232,7 +252,12 @@ func (d *Doctor) checkQueue(daemonUp bool, hz *healthz) Result {
 		return fail("queue", "cannot read queue depth: "+err.Error(),
 			fmt.Sprintf("move %s aside and restart the collector", d.queuePath))
 	}
-	return pass("queue", fmt.Sprintf("intact, depth %d", depth))
+	evicted, err := q.Evicted()
+	if err != nil {
+		return fail("queue", "cannot read evicted count: "+err.Error(),
+			fmt.Sprintf("move %s aside and restart the collector", d.queuePath))
+	}
+	return queueResult(fmt.Sprintf("intact, depth %d", depth), depth, evicted)
 }
 
 // checkService reports the launchd job state; it is skipped where service

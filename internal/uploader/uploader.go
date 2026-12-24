@@ -59,6 +59,8 @@ type Config struct {
 	InventoryStatus       string
 	InventoryLastUploadAt string
 	DiscoverInventory     func(context.Context) ([]api.InventoryItem, error)
+	// Notify shows the user a desktop notification; nil disables it.
+	Notify func(message string) error
 }
 
 // Uploader drains the durable queue to the backend on the policy flush cadence
@@ -80,6 +82,10 @@ type Uploader struct {
 	mode       uploadState
 	authReason string
 	backoff    time.Duration
+	notifiedAt time.Time
+
+	notify   func(message string) error
+	notifyWG sync.WaitGroup
 
 	inventoryTrigger     chan struct{}
 	inventoryRunning     bool
@@ -109,6 +115,7 @@ func New(cfg Config) *Uploader {
 		store:                cfg.Store,
 		counters:             cfg.Counters,
 		logger:               cfg.Logger,
+		notify:               cfg.Notify,
 		collectorID:          cfg.CollectorID,
 		now:                  time.Now,
 		policy:               cfg.Policy,
@@ -131,6 +138,12 @@ func (u *Uploader) Run(ctx context.Context) {
 		u.runInventory(ctx)
 	}()
 	defer func() { <-inventoryDone }()
+	defer func() {
+		u.notifyWG.Wait()
+		// The daemon still flushes once more while exiting. Leave any prompt from
+		// that to the next start, which can wait for it to be shown.
+		u.notify = nil
+	}()
 	u.HeartbeatOnce(ctx)
 	if u.state() == stateActive {
 		u.RotateCheckOnce(ctx)
@@ -442,7 +455,8 @@ func (u *Uploader) recoverViaPendingKeyOrDegrade(ctx context.Context) {
 
 // enterDegraded transitions to Degraded and persists the reason (so status/
 // doctor are accurate even while the daemon is down). Logs only on the actual
-// Active -> Degraded transition, never once per cycle.
+// Active -> Degraded transition, never once per cycle; the user notification
+// repeats on its own, much slower, schedule.
 func (u *Uploader) enterDegraded(reason string) {
 	u.mu.Lock()
 	transitioning := u.mode != stateDegraded
@@ -455,6 +469,7 @@ func (u *Uploader) enterDegraded(reason string) {
 		u.logger.Warn("collector key unauthorized; uploads paused, still queueing locally",
 			"reason", reason, "hint", "run `burndown-cli login`")
 	}
+	u.notifyPaused()
 }
 
 // enterActive transitions to Active (a no-op if already there) and clears any

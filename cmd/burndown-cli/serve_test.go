@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -17,6 +20,7 @@ import (
 
 	"github.com/agent-burn-down/desktop-client/internal/api"
 	"github.com/agent-burn-down/desktop-client/internal/config"
+	"github.com/agent-burn-down/desktop-client/internal/platform"
 )
 
 func TestServeCommandRegistered(t *testing.T) {
@@ -56,6 +60,9 @@ func TestLoadServeConfigIncomplete(t *testing.T) {
 		t.Fatalf("incomplete-config error = %v, want an 'incomplete' hint", err)
 	}
 }
+
+// No serve test may raise a real desktop notification.
+func init() { notifyUser = func(string) error { return nil } }
 
 // TestServeAttributesRealisticCodexOTel proves the production runServe path,
 // without a static repository override, resolves conversation.id from local
@@ -221,6 +228,161 @@ func TestRunServePersistsReceiverPort(t *testing.T) {
 	}
 	if got.ReceiverPort != port {
 		t.Errorf("ReceiverPort = %d, want %d", got.ReceiverPort, port)
+	}
+}
+
+// registeredCollector saves a serve-ready config, with savedPort as the port the
+// collector last used, against a backend that accepts everything.
+func registeredCollector(t *testing.T, savedPort int) *config.FileStore {
+	t.Helper()
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(api.HeartbeatOut{OK: true})
+	}))
+	t.Cleanup(backend.Close)
+	t.Setenv(config.EnvConfigDir, t.TempDir())
+	store, err := config.NewFileStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Save(&config.Config{
+		APIURL: backend.URL, CollectorKey: testKey, CollectorID: 1, ReceiverPort: savedPort,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return store
+}
+
+// occupiedPort returns a port something else holds for the rest of the test.
+func occupiedPort(t *testing.T) int {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	return ln.Addr().(*net.TCPAddr).Port
+}
+
+// runServeCmd runs `serve` until port answers, then stops it.
+func runServeCmd(t *testing.T, port int, args ...string) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	root := newRootCmd()
+	root.SetArgs(append([]string{"serve"}, args...))
+	done := make(chan error, 1)
+	go func() { done <- root.ExecuteContext(ctx) }()
+	waitHTTP(t, fmt.Sprintf("http://127.0.0.1:%d/healthz", port))
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("serve: %v", err)
+	}
+}
+
+func assertSavedPort(t *testing.T, want int) {
+	t.Helper()
+	if got, ok := persistedPort(); !ok || got != want {
+		t.Errorf("saved port = %d, %t; want %d", got, ok, want)
+	}
+}
+
+func TestServeWithoutPortUsesSavedPort(t *testing.T) {
+	port := unusedPort(t)
+	registeredCollector(t, port)
+
+	runServeCmd(t, port)
+
+	assertSavedPort(t, port)
+}
+
+func TestServeExplicitPortIsSaved(t *testing.T) {
+	port := unusedPort(t)
+	registeredCollector(t, unusedPort(t))
+
+	runServeCmd(t, port, "--port", strconv.Itoa(port))
+
+	assertSavedPort(t, port)
+}
+
+func TestServeFailedBindKeepsSavedPort(t *testing.T) {
+	saved := unusedPort(t)
+	registeredCollector(t, saved)
+
+	_, err := runCmd(t, "serve", "--port", strconv.Itoa(occupiedPort(t)))
+
+	if err == nil || !strings.Contains(err.Error(), "cannot bind") {
+		t.Fatalf("err = %v, want a bind failure", err)
+	}
+	assertSavedPort(t, saved)
+}
+
+// Issue #101: a manual `serve` must not move the service at the next install.
+func TestServiceInstallKeepsPortAfterManualServe(t *testing.T) {
+	tests := []struct {
+		name      string
+		installed bool // the service definition names a port
+		bindFails bool
+	}{
+		{name: "manual serve elsewhere", installed: true},
+		{name: "failed bind elsewhere", installed: true, bindFails: true},
+		{name: "old definition, failed bind elsewhere", bindFails: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			servicePort, manual := unusedPort(t), unusedPort(t)
+			registeredCollector(t, servicePort)
+			if tc.bindFails {
+				manual = occupiedPort(t)
+				if _, err := runCmd(t, "serve", "--port", strconv.Itoa(manual)); err == nil {
+					t.Fatal("serve on an occupied port succeeded")
+				}
+			} else {
+				runServeCmd(t, manual, "--port", strconv.Itoa(manual))
+			}
+			svc := &fakeSetupService{status: platform.Status{State: platform.StateStopped}}
+			if tc.installed {
+				svc.installedPort = servicePort
+			}
+			stubPlatformService(t, svc)
+			shortenCollectorWait(t, 20*time.Millisecond)
+
+			_, _ = runCmd(t, "service", "install")
+
+			if !slices.Equal(svc.installed, []int{servicePort}) {
+				t.Errorf("installed ports = %v, want [%d]", svc.installed, servicePort)
+			}
+		})
+	}
+}
+
+type readOnlyStore struct{ config.Store }
+
+func (readOnlyStore) Save(*config.Config) error { return errors.New("disk full") }
+
+func TestStartDaemonReleasesPortWhenSaveFails(t *testing.T) {
+	store := registeredCollector(t, unusedPort(t))
+	cfg, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := unusedPort(t)
+
+	d, err := startDaemon(readOnlyStore{store}, cfg, port, false)
+
+	if d != nil || err == nil || !strings.Contains(err.Error(), "disk full") {
+		t.Fatalf("startDaemon = %v, %v; want the save error", d, err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+		if err == nil {
+			_ = ln.Close()
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("port %d not released: %v", port, err)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 

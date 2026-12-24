@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"sync"
 )
 
@@ -25,6 +26,13 @@ func (d *Daemon) Run(ctx context.Context) error {
 	return d.drain(&wg)
 }
 
+// Close releases a daemon that will not be Run.
+func (d *Daemon) Close() error {
+	ctx, cancel := context.WithTimeout(context.Background(), drainTimeout)
+	defer cancel()
+	return errors.Join(d.receiver.Shutdown(ctx), d.close())
+}
+
 // drain performs an ordered graceful shutdown: stop the receiver (letting
 // in-flight requests finish), stop the uploader loop, flush the filter's
 // remaining rollups, make one best-effort final upload, then close the queue.
@@ -37,7 +45,7 @@ func (d *Daemon) drain(wg *sync.WaitGroup) error {
 	}
 	wg.Wait()
 	if rollups := d.filter.Flush(); len(rollups) > 0 {
-		if err := d.queue.Enqueue(rollups); err != nil {
+		if err := d.enqueue(rollups); err != nil {
 			d.logger.Error("final rollup enqueue failed", "err", err)
 		}
 	}
