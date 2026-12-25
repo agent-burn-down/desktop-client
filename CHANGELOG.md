@@ -4,6 +4,14 @@ All notable changes to `burndown-cli` are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- Events and session summaries carry `repo_key`, so the backend can tell apart two
+  projects that share a directory name. It's the `origin` remote reduced to host
+  and path (`github.com/owner/name`), or a salted hash of the project path when
+  there's no usable remote. The path itself is never sent. See
+  [Repository identity](docs/privacy.md#repository-identity) (#76).
+
 ## [0.11.0] - 2026-12-24
 
 ### Added
