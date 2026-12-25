@@ -42,11 +42,16 @@ type fakeSetupService struct {
 	startCalls int
 	// installed is the port each Install call was given.
 	installed []int
+	// installedPort is the port in the service definition; 0 means none.
+	installedPort int
 }
 
 func (f *fakeSetupService) Install(port int) error {
 	f.installed = append(f.installed, port)
 	return nil
+}
+func (f *fakeSetupService) InstalledPort() (int, bool) {
+	return f.installedPort, f.installedPort != 0
 }
 func (f *fakeSetupService) Uninstall() error { return nil }
 func (f *fakeSetupService) Start() error {
@@ -203,6 +208,26 @@ func TestSetupTargetsPersistedReceiverPort(t *testing.T) {
 	}
 	if !strings.Contains(string(settings), "localhost:8766") {
 		t.Errorf("settings.json does not target the persisted port 8766: %s", settings)
+	}
+}
+
+// A manual serve elsewhere leaves its port saved; agents belong on the service's.
+func TestSetupPrefersInstalledServicePort(t *testing.T) {
+	claudeDir, _ := setupDirs(t)
+	saveReceiverPort(t, 9000)
+	stubPlatformService(t, &fakeSetupService{
+		status: platform.Status{State: platform.StateStopped}, installedPort: 8766,
+	})
+
+	if _, err := runCmd(t, "setup", "--claude", "--yes"); err != nil {
+		t.Fatalf("setup apply: %v", err)
+	}
+	settings, err := os.ReadFile(filepath.Join(claudeDir, "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(settings), "localhost:8766") {
+		t.Errorf("settings.json does not target the service's port 8766: %s", settings)
 	}
 }
 

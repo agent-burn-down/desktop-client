@@ -225,3 +225,21 @@ func TestStatusDaemonDownText(t *testing.T) {
 		t.Errorf("config-derived key prefix should still show when down: %q", out)
 	}
 }
+
+func TestStatusTextShowsEvictedEvents(t *testing.T) {
+	t.Setenv(config.EnvConfigDir, t.TempDir())
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok": true, "counters": map[string]int64{counters.EventsEvicted: 1234},
+		})
+	}))
+	defer srv.Close()
+
+	out, err := runCmd(t, "status", "--port", strconv.Itoa(serverPort(t, srv)))
+	if err != nil {
+		t.Fatalf("status: %v", err)
+	}
+	if !strings.Contains(out, "evicted:      1234") {
+		t.Errorf("expected the evicted count, got: %q", out)
+	}
+}

@@ -79,11 +79,18 @@ func stoppedService(t *testing.T) *fakeSetupService {
 
 func TestServiceInstallChoosesPort(t *testing.T) {
 	tests := []struct {
-		name  string
-		saved int // 0 means no config saved
-		args  []string
-		want  int
+		name      string
+		installed int // port in the service definition; 0 means none
+		saved     int // 0 means no config saved
+		args      []string
+		want      int
 	}{
+		{name: "installed port beats saved port", installed: 8766, saved: 8765, want: 8766},
+		{name: "installed port with nothing saved", installed: 8766, want: 8766},
+		{name: "flag beats installed port", installed: 8766, saved: 8767,
+			args: []string{"--port", "9000"}, want: 9000},
+		{name: "flag naming the default beats installed port", installed: 8766,
+			args: []string{"--port", "8765"}, want: 8765},
 		{name: "saved port", saved: 8766, want: 8766},
 		{name: "default when nothing saved", want: 8765},
 		{name: "default when saved port is out of range", saved: 70000, want: 8765},
@@ -96,6 +103,7 @@ func TestServiceInstallChoosesPort(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			svc := stoppedService(t)
+			svc.installedPort = tc.installed
 			if tc.saved != 0 {
 				saveReceiverPort(t, tc.saved)
 			}
@@ -153,8 +161,8 @@ func TestServiceInstallProbesFlagPortNotSavedPort(t *testing.T) {
 	}
 }
 
-// An old plist runs `serve` without --port, which saves 8765 over the previous
-// port only once it is up, after `service start` has begun waiting.
+// With no port readable from the service definition, the saved port is all there
+// is, and the service saves its own only once bound, after the wait has begun.
 func TestServiceStartFollowsSavedPortChange(t *testing.T) {
 	var probes atomic.Int32
 	current := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -180,6 +188,33 @@ func TestServiceStartFollowsSavedPortChange(t *testing.T) {
 	}
 	if probes.Load() != 1 {
 		t.Errorf("probes on the new port = %d, want 1", probes.Load())
+	}
+}
+
+// A manual `serve` elsewhere leaves its port saved, and could answer there
+// before the service has bound its own.
+func TestServiceStartProbesInstalledPortNotSavedPort(t *testing.T) {
+	var installedProbes, savedProbes atomic.Int32
+	installed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		installedProbes.Add(1)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	t.Cleanup(installed.Close)
+	serviceWithHealthz(t, platform.StateRunning, func(w http.ResponseWriter, _ *http.Request) {
+		savedProbes.Add(1)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	})
+	stubPlatformService(t, &fakeSetupService{
+		status:        platform.Status{State: platform.StateRunning, PID: 42},
+		installedPort: serverPort(t, installed),
+	})
+
+	if _, err := runCmd(t, "service", "start"); err != nil {
+		t.Fatalf("service start: %v", err)
+	}
+	if installedProbes.Load() != 1 || savedProbes.Load() != 0 {
+		t.Errorf("probes = %d installed, %d saved; want 1, 0",
+			installedProbes.Load(), savedProbes.Load())
 	}
 }
 

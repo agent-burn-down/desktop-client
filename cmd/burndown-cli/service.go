@@ -69,7 +69,7 @@ func newServiceInstallCmd() *cobra.Command {
 			return svcInstall(cmd, svc, port)
 		})
 	cmd.Flags().IntVar(&port, "port", receiver.DefaultPort,
-		"loopback port for the collector; if omitted, the port it last used")
+		"loopback port for the collector; if omitted, the installed or last used port")
 	return cmd
 }
 
@@ -77,7 +77,7 @@ func svcInstall(cmd *cobra.Command, svc platform.Service, flagPort int) error {
 	if cmd.Flags().Changed("port") && !validPort(flagPort) {
 		return fmt.Errorf("invalid --port %d: choose a port from 1 to 65535", flagPort)
 	}
-	port := resolvePort(cmd, flagPort)
+	port := servicePort(cmd, svc, flagPort)
 	if err := svc.Install(port); err != nil {
 		return err
 	}
@@ -134,9 +134,10 @@ func svcStart(cmd *cobra.Command, svc platform.Service) error {
 	if err := svc.Start(); err != nil {
 		return err
 	}
-	// Start leaves the plist alone, and its `serve` saves the plist's port.
-	saved := func() int { return resolvePort(cmd, receiver.DefaultPort) }
-	if err := waitForCollector(cmd.Context(), svc, saved); err != nil {
+	// Where the definition's port cannot be read, the saved one stands in, and
+	// the starting `serve` may change it.
+	port := func() int { return servicePort(cmd, svc, receiver.DefaultPort) }
+	if err := waitForCollector(cmd.Context(), svc, port); err != nil {
 		return err
 	}
 	outln(cmd.OutOrStdout(), "Service started.")

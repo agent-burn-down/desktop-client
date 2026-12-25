@@ -38,6 +38,7 @@ func newRootCmd() *cobra.Command {
 	root.SetVersionTemplate("burndown-cli {{.Version}}\n")
 	root.AddCommand(newServeCmd())
 	root.AddCommand(newLoginCmd())
+	root.AddCommand(newLogoutCmd())
 	root.AddCommand(newRegisterCmd())
 	root.AddCommand(newStatusCmd())
 	root.AddCommand(newStatsCmd())

@@ -33,13 +33,43 @@ To use a different port, point both the agents and the daemon at it:
 
 ```
 burndown-cli setup --port <port>
-burndown-cli serve --port <port>
+burndown-cli service install --port <port>
 ```
+
+`setup` never changes a value that is already set. If Claude Code is already
+configured, first remove `OTEL_EXPORTER_OTLP_ENDPOINT` from `env` in
+`~/.claude/settings.json`, or it keeps exporting to the old port.
+
+To run in the foreground instead of as a service, use
+`burndown-cli serve --port <port>`. That does not move the background service;
+only `service install --port` does.
 
 ## Key rejected
 
 `login` reports `collector key rejected`. The device-issued key was revoked or
 expired before registration completed; run `burndown-cli login` again.
+
+## Uploads paused
+
+The backend rejected the collector key (revoked, invalid, or expired). The
+collector stops uploading, keeps queueing locally, and on macOS shows a
+notification, at most once a day until it recovers. `status` shows
+`auth: DEGRADED`. Run `burndown-cli login`; a running daemon picks up the new key
+within about five minutes and uploads the backlog.
+
+The notification comes from `osascript`, so macOS lists it under Script Editor in
+System Settings > Notifications. Check there if you never see it.
+
+## Events dropped
+
+The event queue holds 50,000 rows (and is capped at 100 MB). When it is full the
+collector deletes delivered history first, then the oldest events that were never
+uploaded. Those cannot be recovered. The number dropped is logged (at most hourly
+while it continues), kept across restarts, and shown as `evicted` in `status`, as
+`events_evicted` on `/healthz`, and in the `doctor` queue check.
+
+`doctor` warns when 40,000 events are waiting. Check for a rejected key (above),
+an unreachable backend, or a stopped collector.
 
 ## Agent not detected
 
@@ -115,21 +145,29 @@ The service writes stdout and stderr to:
 
 ## Reset
 
-To start over, uninstall the service, remove local state, and re-run the
-quickstart:
+To start over, log out, uninstall the service, remove local state, and re-run
+the quickstart:
 
 ```
+burndown-cli logout
 burndown-cli service uninstall
-security delete-generic-password -s com.agentburndown.burndown-cli -a collector_key
-security delete-generic-password -s com.agentburndown.burndown-cli -a pending_key
 rm -rf ~/.burndown
 ```
 
-`rm -rf ~/.burndown` alone does not remove the collector key: on a machine
-with a working keychain it lives in the macOS login keychain, not
-`config.json`, and stays valid (org-scoped) until it expires. The `security
-delete-generic-password` commands purge it; the second one only matters mid
-key-rotation and otherwise just prints "could not be found" harmlessly.
+Run `logout` first. It stops the service and removes the collector key, which on
+a machine with a working keychain lives in the macOS login keychain, so
+`rm -rf ~/.burndown` alone does not remove it. The key is not revoked: it stays
+valid on the server until it expires (after 90 days by default) unless an org
+admin revokes it in the dashboard.
+
+`logout` itself leaves queued telemetry in `~/.burndown` alone. To switch keys
+without losing it, skip the other two commands:
+
+```
+burndown-cli logout
+burndown-cli login
+burndown-cli service start
+```
 
 Then revert the agent config changes as described in the
 [README uninstall section](https://github.com/agent-burn-down/desktop-client#uninstall).

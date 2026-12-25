@@ -147,6 +147,7 @@ func writeCounters(w io.Writer, c map[string]int64) {
 	outf(w, "filtered:     %d\n", c[counters.Filtered])
 	outf(w, "queued:       %d\n", c[counters.Queued])
 	outf(w, "queue_depth:  %d\n", c[counters.QueueDepth])
+	outf(w, "evicted:      %d\n", c[counters.EventsEvicted])
 	outf(w, "uploaded:     %d\n", c[counters.Uploaded])
 	outf(w, "errors:       %d\n", c[counters.Errors]+c[counters.UploadErrors])
 	outf(w, "last_upload:  %s\n", unixDisplay(c[counters.LastUploadAt]))

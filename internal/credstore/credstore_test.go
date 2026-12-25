@@ -20,6 +20,7 @@ type fakeBackend struct {
 	data     map[Account]string
 	setErr   map[Account]error
 	getErr   map[Account]error
+	delErr   map[Account]error
 	setCalls int
 }
 
@@ -28,6 +29,7 @@ func newFakeBackend() *fakeBackend {
 		data:   map[Account]string{},
 		setErr: map[Account]error{},
 		getErr: map[Account]error{},
+		delErr: map[Account]error{},
 	}
 }
 
@@ -57,6 +59,9 @@ func (f *fakeBackend) Set(account Account, secret string) error {
 func (f *fakeBackend) Delete(account Account) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if err := f.delErr[account]; err != nil {
+		return err
+	}
 	delete(f.data, account)
 	return nil
 }

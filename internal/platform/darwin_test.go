@@ -153,6 +153,64 @@ func TestInstallPlistRunsServeOnPort(t *testing.T) {
 	}
 }
 
+func TestInstalledPortReadsWhatInstallWrote(t *testing.T) {
+	s := newTestService(t, &fakeRunner{printErr: errors.New("not loaded")})
+	if port, ok := s.InstalledPort(); ok {
+		t.Fatalf("InstalledPort before install = %d, true", port)
+	}
+	if err := s.Install(8766); err != nil {
+		t.Fatalf("Install: %v", err)
+	}
+	if port, ok := s.InstalledPort(); !ok || port != 8766 {
+		t.Errorf("InstalledPort = %d, %t; want 8766, true", port, ok)
+	}
+}
+
+// Users hand-edit the plist, so it need not look like the one Install writes.
+func TestInstalledPortReadsEditedPlist(t *testing.T) {
+	args := func(values ...string) string {
+		return "<key>ProgramArguments</key><array><string>/bin/burndown-cli</string>" +
+			"<string>" + strings.Join(values, "</string><string>") + "</string></array>"
+	}
+	tests := []struct {
+		name string
+		dict string
+		want int // 0 means absent
+	}{
+		{"separate value", args("serve", "--port", "8766"), 8766},
+		{"joined value", args("serve", "--port=8766"), 8766},
+		{"last flag wins", args("serve", "--port", "1", "--port=65535"), 65535},
+		{"after other keys", "<key>EnvironmentVariables</key><dict><key>A</key>" +
+			"<string>--port=1</string></dict>\n<!-- note -->" + args("serve", "--port=8766"), 8766},
+		{"no flag", args("serve"), 0},
+		{"flag without value", args("serve", "--port"), 0},
+		{"not a number", args("serve", "--port", "abc"), 0},
+		{"empty joined value", args("serve", "--port="), 0},
+		{"zero", args("serve", "--port", "0"), 0},
+		{"too high", args("serve", "--port=65536"), 0},
+		{"last flag invalid", args("serve", "--port=8766", "--port=x"), 0},
+		{"no ProgramArguments", "<key>Label</key><string>--port=8766</string>", 0},
+		{"ProgramArguments not an array",
+			"<key>ProgramArguments</key><string>--port=8766</string>", 0},
+		{"malformed XML", "<key>ProgramArguments</key><array><string>--port=1", 0},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newTestService(t, &fakeRunner{})
+			writePlaceholderPlist(t, s)
+			data := "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" +
+				"<plist version=\"1.0\"><dict>" + tc.dict + "</dict></plist>\n"
+			if err := os.WriteFile(s.plistPath, []byte(data), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			port, ok := s.InstalledPort()
+			if port != tc.want || ok != (tc.want != 0) {
+				t.Errorf("InstalledPort = %d, %t; want %d", port, ok, tc.want)
+			}
+		})
+	}
+}
+
 func TestInstallReplacesWhenAlreadyLoaded(t *testing.T) {
 	r := &fakeRunner{printOut: runningPrint, unloadAfter: 2} // loaded, slow to drain
 	s := newTestService(t, r)

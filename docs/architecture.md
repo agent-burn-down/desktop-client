@@ -96,5 +96,7 @@ On macOS the daemon runs under launchd. `service install` writes
 (start at login), `KeepAlive` (restart on crash), and a 20-second `ExitTimeOut`
 so a stopping collector can finish its final upload. The service runs
 `burndown-cli serve --port N`, where `N` comes from `service install --port`,
-else the saved `receiver_port`, else 8765. It writes stdout and stderr to
+else the `--port` already in the installed plist, else the saved `receiver_port`,
+else 8765. `serve` without `--port` uses the saved port, and saves its port only
+once it has bound it. The service writes stdout and stderr to
 `~/.burndown/logs/collector.out.log` and `~/.burndown/logs/collector.err.log`.

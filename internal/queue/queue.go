@@ -26,7 +26,10 @@ import (
 )
 
 const (
-	defaultMaxRows  int64 = 50_000
+	// DefaultMaxRows is the row cap past which the oldest rows are evicted.
+	DefaultMaxRows int64 = 50_000
+	// evictedCounter names the persisted total of undelivered events evicted.
+	evictedCounter        = "events_evicted"
 	defaultMaxBytes int64 = 100 * 1024 * 1024
 	evictChunk      int64 = 512
 	// timeLayout is a FIXED-WIDTH UTC layout used for every TEXT timestamp the
@@ -57,7 +60,8 @@ type Item struct {
 	Attempts int
 }
 
-// Stats is a snapshot of queue occupancy and lifetime eviction count.
+// Stats is a snapshot of queue occupancy and the lifetime count of events
+// evicted before they were delivered.
 type Stats struct {
 	Pending int64
 	Leased  int64
@@ -71,8 +75,7 @@ type Queue struct {
 	maxRows  int64
 	maxBytes int64
 
-	mu      sync.Mutex
-	evicted int64
+	mu sync.Mutex
 }
 
 // DefaultPath returns the queue database path inside the config directory,
@@ -95,7 +98,7 @@ func Open(path string, opts Options) (*Queue, error) {
 	db.SetMaxOpenConns(1)
 	q := &Queue{db: db, maxRows: opts.MaxRows, maxBytes: opts.MaxBytes}
 	if q.maxRows <= 0 {
-		q.maxRows = defaultMaxRows
+		q.maxRows = DefaultMaxRows
 	}
 	if q.maxBytes <= 0 {
 		q.maxBytes = defaultMaxBytes
@@ -131,7 +134,7 @@ func OpenReadOnly(path string) (*Queue, error) {
 		return nil, fmt.Errorf("open queue db %s read-only: %w", path, err)
 	}
 	db.SetMaxOpenConns(1)
-	return &Queue{db: db, maxRows: defaultMaxRows, maxBytes: defaultMaxBytes}, nil
+	return &Queue{db: db, maxRows: DefaultMaxRows, maxBytes: defaultMaxBytes}, nil
 }
 
 // Close closes the underlying database.
@@ -153,6 +156,10 @@ func (q *Queue) init() error {
 			acked_at TEXT
 		)`,
 		"CREATE INDEX IF NOT EXISTS idx_queue_state ON queue(state, id)",
+		`CREATE TABLE IF NOT EXISTS queue_counters (
+			name TEXT PRIMARY KEY,
+			value INTEGER NOT NULL
+		)`,
 	}
 	for _, s := range stmts {
 		if _, err := q.db.Exec(s); err != nil {
@@ -339,11 +346,36 @@ func (q *Queue) Depth() (int64, error) {
 	return q.scalar("SELECT COUNT(*) FROM queue WHERE state != 'acked'")
 }
 
+// Evicted returns the lifetime number of events dropped before delivery.
+func (q *Queue) Evicted() (int64, error) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.evictedTotal()
+}
+
+// evictedTotal reads the persisted count. A database that predates the counter
+// table and was opened read-only has recorded no evictions. Callers must hold
+// q.mu and must not have rows open (the pool has a single connection).
+func (q *Queue) evictedTotal() (int64, error) {
+	tables, err := q.scalar(
+		"SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='queue_counters'")
+	if err != nil || tables == 0 {
+		return 0, err
+	}
+	return q.scalar("SELECT COALESCE(SUM(value), 0) FROM queue_counters WHERE name='" +
+		evictedCounter + "'")
+}
+
 // Stats returns queue occupancy by state plus the lifetime eviction count.
 func (q *Queue) Stats() (Stats, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	var s Stats
+	evicted, err := q.evictedTotal()
+	if err != nil {
+		return s, err
+	}
+	s.Evicted = evicted
 	rows, err := q.db.Query("SELECT state, COUNT(*) FROM queue GROUP BY state")
 	if err != nil {
 		return s, fmt.Errorf("stats query: %w", err)
@@ -357,7 +389,6 @@ func (q *Queue) Stats() (Stats, error) {
 		}
 		assignState(&s, state, n)
 	}
-	s.Evicted = q.evicted
 	return s, rows.Err()
 }
 
@@ -436,7 +467,6 @@ func (q *Queue) evictRound(rows int64) (bool, error) {
 	if deleted == 0 {
 		return true, nil
 	}
-	q.evicted += deleted
 	if _, err := q.db.Exec("PRAGMA incremental_vacuum"); err != nil {
 		return false, fmt.Errorf("incremental vacuum: %w", err)
 	}
@@ -450,20 +480,61 @@ func evictTarget(rows, maxRows int64) int64 {
 	return evictChunk
 }
 
+// deleteVictims removes up to n rows and, in the same transaction, adds any
+// undelivered ones to the persisted eviction total.
 func (q *Queue) deleteVictims(n int64) (int64, error) {
-	// Acked rows are delivered history retained only for local stats, so they
-	// are sacrificed first; undelivered rows go oldest-first only after that.
-	res, err := q.db.Exec(
-		`DELETE FROM queue WHERE id IN (
-			SELECT id FROM queue ORDER BY (state='acked') DESC, id ASC LIMIT ?)`, n)
+	tx, err := q.db.Begin()
 	if err != nil {
-		return 0, fmt.Errorf("evict rows: %w", err)
+		return 0, fmt.Errorf("begin eviction: %w", err)
 	}
-	deleted, err := res.RowsAffected()
+	defer func() { _ = tx.Rollback() }()
+	deleted, lost, err := deleteOldest(tx, n)
 	if err != nil {
-		return 0, fmt.Errorf("evict rows affected: %w", err)
+		return 0, err
+	}
+	if lost > 0 {
+		if _, err := tx.Exec(
+			`INSERT INTO queue_counters(name, value) VALUES(?, ?)
+			 ON CONFLICT(name) DO UPDATE SET value = value + excluded.value`,
+			evictedCounter, lost); err != nil {
+			return 0, fmt.Errorf("record %d evicted events: %w", lost, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("commit eviction: %w", err)
 	}
 	return deleted, nil
+}
+
+// deleteOldest deletes up to n rows and reports how many went in total and how
+// many of those had not been delivered.
+func deleteOldest(tx *sql.Tx, n int64) (deleted, lost int64, err error) {
+	// Acked rows are delivered history retained only for local stats, so they
+	// are sacrificed first; undelivered rows go oldest-first only after that.
+	// Leased rows go last, since the upload they are part of may yet succeed.
+	rows, err := tx.Query(
+		`DELETE FROM queue WHERE id IN (
+			SELECT id FROM queue
+			ORDER BY (state='acked') DESC, (state='leased') ASC, id ASC LIMIT ?)
+		 RETURNING state`, n)
+	if err != nil {
+		return 0, 0, fmt.Errorf("evict rows: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var state string
+		if err := rows.Scan(&state); err != nil {
+			return 0, 0, fmt.Errorf("scan evicted row: %w", err)
+		}
+		deleted++
+		if state != "acked" {
+			lost++
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return 0, 0, fmt.Errorf("evict rows: %w", err)
+	}
+	return deleted, lost, nil
 }
 
 func (q *Queue) sizeBytes() (int64, error) {

@@ -11,6 +11,8 @@ const (
 	Rollups    = "rollups"
 	Errors     = "errors"
 	QueueDepth = "queue_depth"
+	// EventsEvicted is the persisted total of events dropped before delivery.
+	EventsEvicted = "events_evicted"
 
 	// Uploader path.
 	Uploaded        = "uploaded"
