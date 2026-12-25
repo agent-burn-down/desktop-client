@@ -92,7 +92,7 @@ func New(opts Options) (*Daemon, error) {
 
 // assemble constructs the queue-backed pipeline and receiver.
 func assemble(opts Options, dir string, logger *slog.Logger, logFile io.Closer) (*Daemon, error) {
-	q, err := queue.Open(dir+"/queue.db", queue.Options{})
+	q, err := openQueue(dir+"/queue.db", logger)
 	if err != nil {
 		return nil, err
 	}
@@ -125,6 +125,20 @@ func assemble(opts Options, dir string, logger *slog.Logger, logFile io.Closer) 
 		return nil, err
 	}
 	return d, nil
+}
+
+// openQueue opens the upload queue and logs a failed vacuum conversion, which
+// does not stop the collector.
+func openQueue(path string, logger *slog.Logger) (*queue.Queue, error) {
+	q, err := queue.Open(path, queue.Options{})
+	if err != nil {
+		return nil, err
+	}
+	if err := q.AutoVacuumErr(); err != nil {
+		logger.Warn("queue.db will not shrink until auto_vacuum can be enabled; "+
+			"retrying on next start", "path", path, "err", err)
+	}
+	return q, nil
 }
 
 // startReceiver builds and binds the loopback receiver.

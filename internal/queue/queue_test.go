@@ -171,7 +171,7 @@ func TestEvictionRespectsByteCap(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	size, _ := q.sizeBytes()
+	size, _ := q.usedBytes()
 	// Allow one chunk of slack: eviction runs after each enqueue commit.
 	if size > 32*1024+evictChunk*512 {
 		t.Fatalf("db size %d far exceeds byte cap", size)

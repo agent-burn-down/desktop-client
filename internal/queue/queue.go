@@ -32,6 +32,10 @@ const (
 	evictedCounter        = "events_evicted"
 	defaultMaxBytes int64 = 100 * 1024 * 1024
 	evictChunk      int64 = 512
+	// byteEvictChunk is the smallest step, so meeting the byte cap costs few extra rows.
+	byteEvictChunk int64 = 16
+	// autoVacuumIncremental is how PRAGMA auto_vacuum reports incremental mode.
+	autoVacuumIncremental int64 = 2
 	// timeLayout is a FIXED-WIDTH UTC layout used for every TEXT timestamp the
 	// queue writes (created_at, acked_at, leased_until) and every cutoff it
 	// compares against in SQL. It must stay fixed-width: time.RFC3339Nano trims
@@ -74,6 +78,8 @@ type Queue struct {
 	db       *sql.DB
 	maxRows  int64
 	maxBytes int64
+	// vacuumErr is why Open could not switch the file to incremental vacuum.
+	vacuumErr error
 
 	mu sync.Mutex
 }
@@ -140,11 +146,39 @@ func OpenReadOnly(path string) (*Queue, error) {
 // Close closes the underlying database.
 func (q *Queue) Close() error { return q.db.Close() }
 
+// AutoVacuumErr reports why Open could not enable incremental vacuum, or nil.
+// The queue still works without it, but the file does not shrink until a later
+// Open succeeds.
+func (q *Queue) AutoVacuumErr() error { return q.vacuumErr }
+
+// enableAutoVacuum switches the database to incremental vacuum. SQLite ignores
+// the setting on a file that already has pages in WAL mode until a VACUUM
+// rewrites it, so this must run before journal_mode=WAL on a new database.
+func (q *Queue) enableAutoVacuum() error {
+	mode, err := q.scalar("PRAGMA auto_vacuum")
+	if err != nil || mode == autoVacuumIncremental {
+		return err
+	}
+	// The checkpoint releases the WAL space the rewrite used.
+	for _, s := range []string{
+		"PRAGMA auto_vacuum=INCREMENTAL", "VACUUM", "PRAGMA wal_checkpoint(TRUNCATE)",
+	} {
+		if _, err := q.db.Exec(s); err != nil {
+			return fmt.Errorf("enable incremental auto_vacuum (%s): %w", s, err)
+		}
+	}
+	return nil
+}
+
 func (q *Queue) init() error {
+	// Set first so that every later statement waits out another process's lock.
+	if _, err := q.db.Exec("PRAGMA busy_timeout=5000"); err != nil {
+		return fmt.Errorf("set queue busy timeout: %w", err)
+	}
+	// Not fatal: eviction measures used pages, so it is correct either way.
+	q.vacuumErr = q.enableAutoVacuum()
 	stmts := []string{
 		"PRAGMA journal_mode=WAL",
-		"PRAGMA busy_timeout=5000",
-		"PRAGMA auto_vacuum=INCREMENTAL",
 		`CREATE TABLE IF NOT EXISTS queue (
 			id INTEGER PRIMARY KEY,
 			event_id TEXT NOT NULL,
@@ -429,14 +463,14 @@ func (q *Queue) Check() error {
 // (mirroring the reference deque's overflow). Callers must hold q.mu.
 func (q *Queue) evictIfNeeded() error {
 	for {
-		over, rows, err := q.overCap()
+		over, rows, used, err := q.overCap()
 		if err != nil {
 			return err
 		}
 		if !over {
 			return nil
 		}
-		done, err := q.evictRound(rows)
+		done, err := q.evictRound(rows, used)
 		if err != nil || done {
 			return err
 		}
@@ -444,23 +478,23 @@ func (q *Queue) evictIfNeeded() error {
 }
 
 // overCap reports whether either capacity cap is exceeded, along with the
-// current row count.
-func (q *Queue) overCap() (bool, int64, error) {
+// current row count and used bytes.
+func (q *Queue) overCap() (bool, int64, int64, error) {
 	rows, err := q.scalar("SELECT COUNT(*) FROM queue")
 	if err != nil {
-		return false, 0, err
+		return false, 0, 0, err
 	}
-	size, err := q.sizeBytes()
+	used, err := q.usedBytes()
 	if err != nil {
-		return false, 0, err
+		return false, 0, 0, err
 	}
-	return rows > q.maxRows || size > q.maxBytes, rows, nil
+	return rows > q.maxRows || used > q.maxBytes, rows, used, nil
 }
 
 // evictRound deletes one batch of victims and vacuums. It reports done=true
 // when nothing more can be evicted.
-func (q *Queue) evictRound(rows int64) (bool, error) {
-	deleted, err := q.deleteVictims(evictTarget(rows, q.maxRows))
+func (q *Queue) evictRound(rows, used int64) (bool, error) {
+	deleted, err := q.deleteVictims(q.evictTarget(rows, used))
 	if err != nil {
 		return false, err
 	}
@@ -473,11 +507,13 @@ func (q *Queue) evictRound(rows int64) (bool, error) {
 	return false, nil
 }
 
-func evictTarget(rows, maxRows int64) int64 {
-	if over := rows - maxRows; over > evictChunk {
-		return over
+func (q *Queue) evictTarget(rows, used int64) int64 {
+	if over := rows - q.maxRows; over > 0 {
+		return max(over, evictChunk)
 	}
-	return evictChunk
+	// Only half of the estimated excess, so that larger than average old rows
+	// do not cause an overshoot and a large excess still clears in few rounds.
+	return max(byteEvictChunk, rows*(used-q.maxBytes)/used/2)
 }
 
 // deleteVictims removes up to n rows and, in the same transaction, adds any
@@ -537,8 +573,14 @@ func deleteOldest(tx *sql.Tx, n int64) (deleted, lost int64, err error) {
 	return deleted, lost, nil
 }
 
-func (q *Queue) sizeBytes() (int64, error) {
+// usedBytes is the space holding data. Free pages are left out because deleting
+// rows does not shrink a file that lacks incremental vacuum.
+func (q *Queue) usedBytes() (int64, error) {
 	pageCount, err := q.scalar("PRAGMA page_count")
+	if err != nil {
+		return 0, err
+	}
+	freePages, err := q.scalar("PRAGMA freelist_count")
 	if err != nil {
 		return 0, err
 	}
@@ -546,7 +588,7 @@ func (q *Queue) sizeBytes() (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	return pageCount * pageSize, nil
+	return (pageCount - freePages) * pageSize, nil
 }
 
 func (q *Queue) scalar(query string) (int64, error) {

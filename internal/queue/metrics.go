@@ -243,19 +243,19 @@ func (q *Queue) PruneAckedMetrics(cutoff time.Time) (int64, error) {
 
 // evictMetricsIfNeeded drops metrics_queue rows until both the row and byte
 // caps are satisfied, mirroring evictIfNeeded for the events queue. Byte size
-// is measured on the whole database file (both tables share one file), so
+// is measured across the whole database (both tables share one file), so
 // either queue's Enqueue path can trigger eviction of its own backlog rather
 // than the other table's. Callers must hold q.mu.
 func (q *Queue) evictMetricsIfNeeded() error {
 	for {
-		over, rows, err := q.overCapMetrics()
+		over, rows, used, err := q.overCapMetrics()
 		if err != nil {
 			return err
 		}
 		if !over {
 			return nil
 		}
-		done, err := q.evictMetricsRound(rows)
+		done, err := q.evictMetricsRound(rows, used)
 		if err != nil || done {
 			return err
 		}
@@ -263,23 +263,23 @@ func (q *Queue) evictMetricsIfNeeded() error {
 }
 
 // overCapMetrics reports whether either capacity cap is exceeded, along with
-// the current metrics_queue row count.
-func (q *Queue) overCapMetrics() (bool, int64, error) {
+// the current metrics_queue row count and used bytes.
+func (q *Queue) overCapMetrics() (bool, int64, int64, error) {
 	rows, err := q.scalar("SELECT COUNT(*) FROM metrics_queue")
 	if err != nil {
-		return false, 0, err
+		return false, 0, 0, err
 	}
-	size, err := q.sizeBytes()
+	used, err := q.usedBytes()
 	if err != nil {
-		return false, 0, err
+		return false, 0, 0, err
 	}
-	return rows > q.maxRows || size > q.maxBytes, rows, nil
+	return rows > q.maxRows || used > q.maxBytes, rows, used, nil
 }
 
 // evictMetricsRound deletes one batch of victims and vacuums. It reports
 // done=true when nothing more can be evicted.
-func (q *Queue) evictMetricsRound(rows int64) (bool, error) {
-	deleted, err := q.deleteMetricsVictims(evictTarget(rows, q.maxRows))
+func (q *Queue) evictMetricsRound(rows, used int64) (bool, error) {
+	deleted, err := q.deleteMetricsVictims(q.evictTarget(rows, used))
 	if err != nil {
 		return false, err
 	}

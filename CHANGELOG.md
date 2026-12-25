@@ -4,6 +4,14 @@ All notable changes to `burndown-cli` are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- A `queue.db` over 100 MB no longer has its whole event and metric queue deleted
+  on the next enqueue. Only enough of the oldest rows are removed to get back
+  under the cap, and the file now shrinks after eviction and the retention prune.
+  An existing database is rewritten once, on the first start, to allow this
+  (#104).
+
 ## [0.11.0] - 2026-12-24
 
 ### Added
