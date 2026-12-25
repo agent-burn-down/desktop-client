@@ -54,6 +54,82 @@ func TestNormalizeRemoteRejectsPathLikeRemotes(t *testing.T) {
 	}
 }
 
+// git stores these without complaint, and each carries a credential, user name
+// or path somewhere other than where a well-formed URL keeps it.
+func TestNormalizeRemoteRejectsMalformedRemotes(t *testing.T) {
+	for _, in := range []string{
+		"user:glpat-SECRET@gitlab.com/o/r",
+		"https:/user:ghp_SECRET@github.com/o/r",
+		"https://oauth2:12/SECRET@gitlab.com/o/r",
+		"jane@corp.com@git.corp.com:team/repo",
+		"ext::sshpass -p SECRET ssh git@host %S repo",
+		"hg::/Volumes/shared/work/project",
+		`jane@winhost:C:\Users\jane\repo`,
+		"git@github.com:o/r?token=SECRET",
+		"git@github.com:o/r#SECRET",
+	} {
+		if got := normalizeRemote(in); got != "" {
+			t.Errorf("normalizeRemote(%q) = %q, want \"\"", in, got)
+		}
+	}
+}
+
+// Each remote parses cleanly but would put a credential, an account name or
+// unprintable text in the key.
+func TestNormalizeRemoteRejectsPrivateTextInPath(t *testing.T) {
+	for _, in := range []string{
+		"https://git.corp.com/token/ghp_SECRET123/o/r.git",
+		"https://git.corp.com/github_pat_SECRET/o/r",
+		"https://git.corp.com/glpat-SECRET/o/r",
+		"https://github.com/o/r;token=SECRET",
+		"https://github.com/o/r&access_token=SECRET",
+		"git@github.com:o/r%3Ftoken%3DSECRET",
+		"https://jsmith:/s3cr3t#x@github.com/o/r",
+		"https://jsmith:12/s3cr3t?x@github.com/o/r",
+		"https://ghp_AAA/BBB#CCC@github.com/o/r",
+		"https://jsmith:12/s3cr3t?x%40github.com/o/r",
+		"nas:/volume1/homes/jsmith/git/r.git",
+		"https://github.com/o/r%00%0Ax",
+		"https://github.com/o/r%FF",
+		"https://github.com/o/" + strings.Repeat("a", 240),
+	} {
+		if got := normalizeRemote(in); got != "" {
+			t.Errorf("normalizeRemote(%.60q) = %.60q, want \"\"", in, got)
+		}
+	}
+}
+
+// git expands url.<base>.insteadOf when it reports a remote, so a credential
+// from the user's git config can appear in a remote that never contained one.
+func TestRepoKeyRejectsTokenInsertedByInsteadOf(t *testing.T) {
+	requireGit(t)
+	t.Setenv(config.EnvConfigDir, t.TempDir())
+	repo := filepath.Join(t.TempDir(), "repo")
+	mustRun(t, "init", repo)
+	mustGitIn(t, repo, "remote", "add", "origin", "https://github.com/o/r")
+	mustGitIn(t, repo, "config",
+		"url.https://cache.corp.com/ghp_SECRET123/github.com/.insteadOf", "https://github.com/")
+
+	if got := RepoKey(repo); !strings.HasPrefix(got, "local:") {
+		t.Fatalf("RepoKey = %q, want local: fallback", got)
+	}
+}
+
+func TestNormalizeRemoteKeepsUnusualButValidRemotes(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"github_work:Acme/API.git", "github_work/acme/api"},
+		{"https://dev.azure.com/org/My%20App/_git/app", "dev.azure.com/org/my app/_git/app"},
+		{"ssh://git@git.corp.com:2222/group/sub/app.js", "git.corp.com/group/sub/app.js"},
+		{"git@github.com:o/c++_utils-2.git", "github.com/o/c++_utils-2"},
+		{"https://git.corp.com/\u00e9quipe/\u65e5\u672c", "git.corp.com/\u00e9quipe/\u65e5\u672c"},
+	}
+	for _, c := range cases {
+		if got := normalizeRemote(c.in); got != c.want {
+			t.Errorf("normalizeRemote(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
 func TestNamedRepoKeySeamAlwaysFallsThroughToday(t *testing.T) {
 	// No config surface exists yet (lands in #78); RepoKey must fall through
 	// to the remote/hash tiers rather than hard-coding a two-tier chain.

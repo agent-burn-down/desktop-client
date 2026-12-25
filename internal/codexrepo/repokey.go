@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 // fallbackHashHexLen is the length of the hex-encoded tier-3 key body: the
@@ -19,6 +20,21 @@ const fallbackHashHexLen = 12
 // host group excludes "/" so a path never matches, and matchedHost rejects a
 // single-letter host so a Windows drive ("C:\...") isn't mistaken for one.
 var scpLikeRemote = regexp.MustCompile(`^(?:[^@/\s]+@)?([^/\s:]+):(.+)$`)
+
+// remoteHost matches a bare host name or SSH alias.
+var remoteHost = regexp.MustCompile(`^[a-z0-9._-]+$`)
+
+// remotePath allows only what repository paths are made of. git stores
+// malformed remotes too, and their paths can carry credentials or parameters
+// that parsing doesn't recognize, so anything else falls back to the hash.
+var remotePath = regexp.MustCompile(`^[\p{L}\p{M}\p{N} ._+/-]+$`)
+
+// tokenSegment matches a path segment that starts like a GitHub or GitLab
+// access token, as in a caching proxy's URL.
+var tokenSegment = regexp.MustCompile(`(?:^|/)(?:gh[pousr]_|github_pat_|glpat-)`)
+
+// maxRemoteKeyLen matches the longest repo_key the API accepts.
+const maxRemoteKeyLen = 240
 
 // RepoKey returns a privacy-safe, stable identity for cwd suitable for
 // correlating one repository's telemetry across clones and machines without
@@ -92,14 +108,18 @@ func normalizeRemote(remote string) string {
 		return ""
 	}
 	host, path, ok := parseRemote(remote)
-	if !ok || host == "" || path == "" {
+	if !ok || !remoteHost.MatchString(host) || !isRepoPath(path) {
 		return ""
 	}
 	key := host + "/" + path
-	if looksLikeLocalPath(key) {
+	if utf8.RuneCountInString(key) > maxRemoteKeyLen || looksLikeLocalPath(key) {
 		return ""
 	}
 	return key
+}
+
+func isRepoPath(path string) bool {
+	return remotePath.MatchString(path) && !tokenSegment.MatchString(path)
 }
 
 func parseRemote(remote string) (host, path string, ok bool) {
@@ -114,6 +134,11 @@ func parseRemote(remote string) (host, path string, ok bool) {
 	}
 	u, err := url.Parse(remote)
 	if err != nil || u.Host == "" {
+		return "", "", false
+	}
+	// Clone URLs have neither. A password containing "/" and "#" or "?" parses
+	// as a host and path followed by one of these, so the key would hold it.
+	if u.RawQuery != "" || u.Fragment != "" {
 		return "", "", false
 	}
 	switch strings.ToLower(u.Scheme) {
@@ -157,7 +182,7 @@ func isDriveLetter(host string) bool {
 // a key must never carry one of the markers the collector's privacy
 // guarantee forbids on the wire (see docs/privacy.md).
 func looksLikeLocalPath(key string) bool {
-	for _, marker := range []string{"/users/", "/home/", "~"} {
+	for _, marker := range []string{"/users/", "/home/", "/homes/", "~"} {
 		if strings.Contains(key, marker) {
 			return true
 		}

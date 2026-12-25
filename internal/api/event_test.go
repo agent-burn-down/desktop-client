@@ -12,7 +12,7 @@ var allEventKeys = []string{
 	"mcp_server", "mcp_tool", "mcp_server_tool_count", "mcp_schema_tokens", "skill_name",
 	"tool_success", "tool_duration_ms", "cost_usd", "input_tokens",
 	"output_tokens", "cache_read_tokens", "cache_create_tokens", "repo",
-	"error_message",
+	"repo_key", "error_message",
 }
 
 func TestNormalizedEventEmitsAllKeysAsNull(t *testing.T) {
@@ -83,6 +83,7 @@ func TestNormalizedEventEmitsSetValues(t *testing.T) {
 		"skill_name":            `"issue tracker"`,
 		"model":                 "null",
 		"repo":                  "null",
+		"repo_key":              "null",
 	}
 	for k, want := range checks {
 		if got := string(m[k]); got != want {
