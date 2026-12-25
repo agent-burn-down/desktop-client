@@ -63,7 +63,8 @@ the two totals therefore reconcile for telemetry observed by the daemon.
 **queue** — a local SQLite database (`~/.burndown/queue.db`) that persists events
 across restarts and network outages. Uploaded rows are retained for the
 configured window (default 7 days) so `stats` can summarize local usage, then
-pruned. The same database stores one revisioned, retry-safe metadata-only
+pruned. The database uses incremental auto-vacuum so the file shrinks when rows
+are removed. The same database stores one revisioned, retry-safe metadata-only
 snapshot per observed session.
 
 **uploader** — drains the queue to `POST /ingest/v1/events` on the cadence set by
