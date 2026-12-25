@@ -41,13 +41,25 @@ an agent is ignored.
 
 When the repository has a usable `origin` remote, the key is that remote reduced
 to host and repository path, lowercased, for example `github.com/owner/name`.
-The URL scheme, user name, password or token, port, query string and a trailing
-`.git` are removed. The repository path is otherwise sent as written in the
-remote, including any group or subgroup names. For an SSH remote that addresses
-a directory on a server (`host:/srv/git/name`), that server-side directory is
-part of the key. `file://` remotes, local-path remotes, remotes containing
-`/users/`, `/home/` or `~`, and malformed remotes (for example, one with a user
-name or token in the wrong place) are not used.
+The URL scheme, port, a trailing `.git`, and any user name, password or token
+before the host are removed. The repository path is otherwise sent as written in
+the remote, including any group or subgroup names. For an SSH remote that
+addresses a directory on a server (`host:/srv/git/name`), that server-side
+directory is part of the key, including any account name in it.
+
+These remotes are not used:
+
+- `file://` and local-path remotes
+- remotes containing `/users/`, `/home/`, `/homes/` or `~`
+- URLs with a query string or fragment
+- paths containing anything other than letters, digits, spaces and `. _ + - /`
+- paths with a segment that starts like a GitHub or GitLab access token
+- keys longer than 240 characters
+
+The collector can't recognize every secret. If a remote URL has some other kind
+of secret inside its path, that secret is sent as part of the key. Git's
+`url.<base>.insteadOf` settings are applied before the remote is read, so they
+can add to the path too.
 
 Otherwise the key is `local:` followed by 12 hex characters of a SHA-256 hash of
 the project directory path and a random salt. The path is the repository root for
