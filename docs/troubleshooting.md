@@ -64,10 +64,11 @@ System Settings > Notifications. Check there if you never see it.
 
 The event queue holds 50,000 rows (and is capped at 100 MB). When it is full the
 collector deletes delivered history first, then the oldest events that were never
-uploaded. Those cannot be recovered. Only as many rows go as it takes to get back
-under the cap. The number dropped is logged (at most hourly
-while it continues), kept across restarts, and shown as `evicted` in `status`, as
-`events_evicted` on `/healthz`, and in the `doctor` queue check.
+uploaded. Those cannot be recovered. Over the row limit it deletes at least 512
+rows at a time; over the size limit, only about as many as it takes to get back
+under it. The number dropped is logged (at most hourly while it continues), kept
+across restarts, and shown as `evicted` in `status`, as `events_evicted` on
+`/healthz`, and in the `doctor` queue check.
 
 A `queue.db` created by 0.11.0 or earlier is rewritten once so that it can shrink.
 This needs free disk space of about twice the file's size. If it fails, for
