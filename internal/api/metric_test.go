@@ -64,3 +64,10 @@ func TestSendMetricsRejectsOversizedBatch(t *testing.T) {
 		t.Errorf("server called %d times, want 0 (rejected client-side)", calls)
 	}
 }
+
+func TestMetricPointSerializesExactKeySet(t *testing.T) {
+	assertExactKeys(t, MetricPoint{}, []string{
+		"metric_name", "value", "timestamp", "model", "repo", "repo_key", "session_id",
+		"point_id",
+	}, "repo_key")
+}

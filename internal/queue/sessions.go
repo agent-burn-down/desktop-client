@@ -190,6 +190,11 @@ func mergeSessionLabels(summary *api.SessionSummary, event api.NormalizedEvent) 
 			summary.Repo = &repo
 		}
 	}
+	// Not sanitizeLabel: a repo_key legitimately contains slashes and colons,
+	// and only the collector ever sets it.
+	if summary.RepoKey == nil {
+		summary.RepoKey = event.RepoKey
+	}
 	if summary.Source == nil && event.EventName != nil {
 		source := strings.SplitN(*event.EventName, ".", 2)[0]
 		if source != "" {

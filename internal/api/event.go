@@ -3,9 +3,12 @@ package api
 // NormalizedEvent is the wire contract for a single telemetry record posted to
 // POST /ingest/v1/events.
 //
-// Every field is a pointer and every JSON tag omits omitempty so all 20 keys
+// Every field is a pointer and every JSON tag omits omitempty so all 21 keys
 // are always emitted, with null for unset values. This mirrors the backend
 // NormalizedEvent schema, whose normalizers always emit the full key set.
+//
+// RepoKey is set only by the collector, never from an OTLP attribute, so an
+// agent cannot claim another project's identity.
 type NormalizedEvent struct {
 	// EventID is the client-minted UUIDv7 idempotency key (queue.Item.EventID),
 	// attached when the queue hands a batch to the uploader — never set by the
@@ -31,5 +34,6 @@ type NormalizedEvent struct {
 	CacheReadTokens    *int64   `json:"cache_read_tokens"`
 	CacheCreateTokens  *int64   `json:"cache_create_tokens"`
 	Repo               *string  `json:"repo"`
+	RepoKey            *string  `json:"repo_key"`
 	ErrorMessage       *string  `json:"error_message"`
 }

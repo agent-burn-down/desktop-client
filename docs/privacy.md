@@ -4,8 +4,10 @@ The collector uploads metadata only. Free text never leaves your machine.
 
 ## The allowlist
 
-Every uploaded event is built from a fixed allowlist. The normalizer copies these
-19 fields out of each incoming OTLP record and drops everything else:
+Every uploaded event is built from a fixed allowlist of these 20 fields. The
+normalizer copies them out of each incoming OTLP record and drops everything
+else. The exception is `repo_key`, which the collector derives itself (see
+[Repository identity](#repository-identity)):
 
 | Field | Description |
 |-------|-------------|
@@ -27,7 +29,50 @@ Every uploaded event is built from a fixed allowlist. The normalizer copies thes
 | `cache_read_tokens` | Cache-read token count |
 | `cache_create_tokens` | Cache-write token count |
 | `repo` | Privacy-safe repository or project-directory name |
+| `repo_key` | Repository identity derived by the collector, or null |
 | `error_message` | Error string, truncated to 2 KB |
+
+## Repository identity
+
+`repo_key` lets the backend tell apart two projects that share a directory name.
+The collector looks up the working directory recorded for a Claude Code or Codex
+session and derives the key in one of two forms. A `repo_key` attribute sent by
+an agent is ignored.
+
+When the repository has a usable `origin` remote, the key is that remote reduced
+to host and repository path, lowercased, for example `github.com/owner/name`.
+The URL scheme, port, a trailing `.git`, and any user name, password or token
+before the host are removed. The repository path is otherwise sent as written in
+the remote, including any group or subgroup names. For an SSH remote that
+addresses a directory on a server (`host:/srv/git/name`), that server-side
+directory is part of the key, including any account name in it.
+
+These remotes are not used:
+
+- `file://` and local-path remotes
+- remotes containing `/users/`, `/home/`, `/homes/` or `~`
+- URLs with a query string or fragment
+- paths containing anything other than letters, digits, spaces and `. _ + - /`
+- paths with a segment that starts like a GitHub or GitLab access token
+- keys longer than 240 characters
+
+The collector can't recognize every secret. If a remote URL has some other kind
+of secret inside its path, that secret is sent as part of the key. Git's
+`url.<base>.insteadOf` settings are applied before the remote is read, so they
+can add to the path too.
+
+Otherwise the key is `local:` followed by 12 hex characters of a SHA-256 hash of
+the project directory path and a random salt. The path is the repository root for
+an ordinary Git clone or worktree, and the working directory otherwise. The salt
+is generated on your machine, stored in
+`~/.burndown/repo_key_salt`, and never transmitted. The path itself is never
+transmitted either, and without the salt the hash cannot be used to recover or
+confirm it. Because each installation has its own salt, the same directory gets
+a different `local:` key on another machine. Deleting the salt file changes
+every `local:` key.
+
+`repo_key` is null when the session or its working directory cannot be resolved,
+for GitHub Copilot CLI, on `token_rollup` events, and on metric points.
 
 ## GitHub Copilot CLI
 
@@ -67,8 +112,8 @@ allowlist, so the normalizer never copies them.
 
 The collector also folds those same allowlisted normalized events into a
 session summary. It uploads session id, timestamps, safe repository label,
-source, outcome, token totals, cost/tool/error counters, and a structured list
-of actual model token contributions. It does not scan prompts or completions,
+repository key, source, outcome, token totals, cost/tool/error counters, and a
+structured list of actual model token contributions. It does not scan prompts or completions,
 and it drops absolute repository paths and composite `mixed:` model labels.
 
 ## Optional sanitized inventory
@@ -126,6 +171,7 @@ retention window is configurable via `retention_days` in
 |------|----------|-------------|
 | `~/.burndown/config.json` | api url, machine, policy, per-installation receiver token, collector key (only when no OS keychain backend is usable) | `0600` |
 | `~/.burndown/queue.db` | Queued and recently uploaded events | default |
+| `~/.burndown/repo_key_salt` | Random salt for `local:` repository keys | `0600` |
 | `~/.burndown/logs/` | Service stdout and stderr | default |
 | `~/.zshrc` or `~/.bash_profile` (Copilot CLI only) | Managed `# >>> burndown copilot >>>` block holding the loopback endpoint and per-installation receiver token | unchanged from the existing file |
 
