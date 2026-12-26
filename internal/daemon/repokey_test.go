@@ -109,6 +109,30 @@ func TestEnrichReposSetsRepoKeyWithoutChangingRepo(t *testing.T) {
 	}
 }
 
+// A declared project replaces the label as well as the key, even when the agent
+// sent its own label. Otherwise one session would report under two names.
+func TestEnrichReposDeclaredProjectReplacesAgentLabel(t *testing.T) {
+	claudeHome, codexHome := agentSessions(t)
+	project := t.TempDir()
+	writeSession(t, filepath.Join(claudeHome, "projects", "enc", claudeSessionID+".jsonl"),
+		`{"type":"user","sessionId":"`+claudeSessionID+`","cwd":"`+project+`"}`)
+	if _, err := codexrepo.Declare(project, "acme"); err != nil {
+		t.Fatal(err)
+	}
+	d := &Daemon{repoResolver: codexrepo.NewWithHomes(codexHome, claudeHome)}
+	events := []api.NormalizedEvent{
+		sessionEvent("claude_code.api_request", claudeSessionID, "agent-label"),
+		sessionEvent("claude_code.tool_result", claudeSessionID, ""),
+	}
+	d.enrichRepos(events)
+	for i, event := range events {
+		if derefStr(event.Repo) != "acme" || derefStr(event.RepoKey) != "named:acme" {
+			t.Errorf("events[%d] = %q / %q, want acme / named:acme",
+				i, derefStr(event.Repo), derefStr(event.RepoKey))
+		}
+	}
+}
+
 func TestEnrichReposFixedLabelLeavesRepoKeyNull(t *testing.T) {
 	claudeHome, codexHome := agentSessions(t)
 	d := &Daemon{repo: "fixed", repoResolver: codexrepo.NewWithHomes(codexHome, claudeHome)}

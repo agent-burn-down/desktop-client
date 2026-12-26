@@ -6,6 +6,11 @@ All notable changes to `burndown-cli` are documented here.
 
 ### Added
 
+- `burndown-cli project set <name>` reports a directory under a name you choose,
+  for directories with no Git remote and for parts of a monorepo. `project show`
+  prints what a directory reports as and why, and `project unset` goes back to the
+  automatic identity. Subdirectories inherit the name; Git repositories inside the
+  directory don't. The name is uploaded, the path isn't (#78).
 - Events and session summaries carry `repo_key`, so the backend can tell apart two
   projects that share a directory name. It's the `origin` remote reduced to host
   and path (`github.com/owner/name`), or a salted hash of the project path when

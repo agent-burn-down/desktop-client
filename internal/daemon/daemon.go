@@ -209,7 +209,8 @@ func (d *Daemon) ingestEvents(
 // enrichRepos resolves repository attribution independently for each agent
 // session before filtering and durable queueing. A per-batch lookup cache avoids
 // rescanning the same active session for every record in one request. A repo
-// already supplied by the agent is kept; repo_key is still derived for it.
+// already supplied by the agent is kept, unless the user declared a project for
+// the directory; repo_key is still derived for it.
 func (d *Daemon) enrichRepos(events []api.NormalizedEvent) {
 	if d.repo != "" || d.repoResolver == nil {
 		return
@@ -230,7 +231,8 @@ func (d *Daemon) enrichRepos(events []api.NormalizedEvent) {
 }
 
 func applyIdentity(event *api.NormalizedEvent, identity codexrepo.Identity) {
-	if event.Repo == nil && identity.Repo != "" {
+	declared := identity.Tier == codexrepo.TierDeclared
+	if declared || (event.Repo == nil && identity.Repo != "") {
 		event.Repo = &identity.Repo
 	}
 	if identity.Key != "" {

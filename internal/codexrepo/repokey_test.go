@@ -130,14 +130,6 @@ func TestNormalizeRemoteKeepsUnusualButValidRemotes(t *testing.T) {
 	}
 }
 
-func TestNamedRepoKeySeamAlwaysFallsThroughToday(t *testing.T) {
-	// No config surface exists yet (lands in #78); RepoKey must fall through
-	// to the remote/hash tiers rather than hard-coding a two-tier chain.
-	if got := namedRepoKey("/any/resolved/path"); got != "" {
-		t.Fatalf("namedRepoKey = %q, want \"\" (no config surface yet, see #78)", got)
-	}
-}
-
 func TestRepoKeyEmptyMatchesCanonicalRepoEmpty(t *testing.T) {
 	for _, cwd := range []string{"", "   ", "/", "/."} {
 		if canonicalRepo(cwd) != "" {
@@ -310,6 +302,12 @@ func TestFallbackSaltPersistsAcrossSimulatedReinstall(t *testing.T) {
 	if first != second {
 		t.Fatalf("RepoKey changed across simulated reinstall: %q -> %q", first, second)
 	}
+}
+
+// RepoKey returns cwd's repo_key, ignoring a declarations file error.
+func RepoKey(cwd string) string {
+	project, _ := Attribute(cwd)
+	return project.Key
 }
 
 func requireGit(t *testing.T) {

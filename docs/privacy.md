@@ -36,10 +36,19 @@ else. The exception is `repo_key`, which the collector derives itself (see
 
 `repo_key` lets the backend tell apart two projects that share a directory name.
 The collector looks up the working directory recorded for a Claude Code or Codex
-session and derives the key in one of two forms. A `repo_key` attribute sent by
+session and derives the key in one of three forms. A `repo_key` attribute sent by
 an agent is ignored.
 
-When the repository has a usable `origin` remote, the key is that remote reduced
+If you declared a project for the directory with `burndown-cli project set
+<name>`, the key is `named:<name>`, and `repo` is that name too. **The name is
+text you choose, and it is uploaded**, so don't use one you wouldn't want your
+organization to see. It can only contain lowercase letters, digits and hyphens,
+up to 64 characters, and names that look like some common credentials (containing
+`api-key`, `sk-proj-`, `sk-ant-` or `glpat-`) are refused.
+The directory path stays in `~/.burndown/projects.json` and is never transmitted.
+`burndown-cli project show` prints what a directory reports as, and why.
+
+Otherwise, when the repository has a usable `origin` remote, the key is that remote reduced
 to host and repository path, lowercased, for example `github.com/owner/name`.
 The URL scheme, port, a trailing `.git`, and any user name, password or token
 before the host are removed. The repository path is otherwise sent as written in
@@ -61,7 +70,7 @@ of secret inside its path, that secret is sent as part of the key. Git's
 `url.<base>.insteadOf` settings are applied before the remote is read, so they
 can add to the path too.
 
-Otherwise the key is `local:` followed by 12 hex characters of a SHA-256 hash of
+Failing that, the key is `local:` followed by 12 hex characters of a SHA-256 hash of
 the project directory path and a random salt. The path is the repository root for
 an ordinary Git clone or worktree, and the working directory otherwise. The salt
 is generated on your machine, stored in
@@ -172,6 +181,7 @@ retention window is configurable via `retention_days` in
 | `~/.burndown/config.json` | api url, machine, policy, per-installation receiver token, collector key (only when no OS keychain backend is usable) | `0600` |
 | `~/.burndown/queue.db` | Queued and recently uploaded events | default |
 | `~/.burndown/repo_key_salt` | Random salt for `local:` repository keys | `0600` |
+| `~/.burndown/projects.json` | Directory paths and the project names you declared for them | `0600` |
 | `~/.burndown/logs/` | Service stdout and stderr | default |
 | `~/.zshrc` or `~/.bash_profile` (Copilot CLI only) | Managed `# >>> burndown copilot >>>` block holding the loopback endpoint and per-installation receiver token | unchanged from the existing file |
 
