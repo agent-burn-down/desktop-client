@@ -74,10 +74,10 @@ func TestInstallRegistersServeOnPort(t *testing.T) {
 	scm := &fakeSCM{cfg: svc.cfg}
 	svc.svc = scm
 
-	if err := svc.Install(8766); err != nil {
+	if err := svc.Install(8766, "team/tools"); err != nil {
 		t.Fatalf("Install: %v", err)
 	}
-	if want := []string{"serve", "--port", "8766"}; !slices.Equal(scm.registered, want) {
+	if want := []string{"serve", "--port", "8766", "--repo=team/tools"}; !slices.Equal(scm.registered, want) {
 		t.Errorf("registered arguments = %q, want %q", scm.registered, want)
 	}
 }
