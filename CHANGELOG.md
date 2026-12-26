@@ -29,6 +29,12 @@ All notable changes to `burndown-cli` are documented here.
   75 MB, the size limit removes only delivered rows from a queue, and the file can
   stay above 100 MB. Metric points being uploaded are now removed last, and the
   file shrinks after the session retention prune (#115).
+- A `repo` or `repository` attribute from an agent is no longer uploaded when it
+  looks like a path, URL or credential. Session summaries also omit a label the
+  backend would reject, such as a directory name containing `api-key`, including
+  in summaries already queued (#113).
+- A `git` call that hangs is stopped after 3 seconds instead of stalling
+  ingestion (#113).
 
 ## [0.11.0] - 2026-12-24
 

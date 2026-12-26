@@ -54,7 +54,7 @@ restart.
 Only that project label and a `repo_key` (see
 [Repository identity](privacy.md#repository-identity)) are attached before
 queueing. Missing or unreadable metadata leaves both unset and does not drop the
-event.
+event. Each `git` call is limited to 3 seconds.
 
 **filter** — drops events that are not worth uploading and enforces the metadata
 contract before anything reaches the queue.

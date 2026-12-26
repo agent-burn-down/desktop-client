@@ -170,6 +170,11 @@ burndown-cli project set acme --path ~/work/acme
 - Declarations are stored by path on this machine. After moving a directory, or on
   another machine, run `project set` again with the same name.
 
+If `git` doesn't answer within 3 seconds, for example on a hung network drive, the
+collector carries on as if `git` weren't installed. The session can then report
+its directory name and a path hash instead of the repository's. That result is
+kept until the session file changes or the collector restarts.
+
 `burndown-cli project unset` goes back to the automatic identity. Declared names
 don't apply to Copilot CLI, whose telemetry carries no working directory.
 

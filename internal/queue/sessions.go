@@ -184,13 +184,10 @@ func mergeSessionTimes(summary *api.SessionSummary, stamp string) {
 }
 
 func mergeSessionLabels(summary *api.SessionSummary, event api.NormalizedEvent) {
-	if summary.Repo == nil && event.Repo != nil {
-		repo := sanitizeLabel(*event.Repo)
-		if repo != "" {
-			summary.Repo = &repo
-		}
+	if summary.Repo == nil {
+		summary.Repo = api.SafeRepo(event.Repo)
 	}
-	// Not sanitizeLabel: a repo_key legitimately contains slashes and colons,
+	// Not SafeRepo: a repo_key legitimately contains slashes and colons,
 	// and only the collector ever sets it.
 	if summary.RepoKey == nil {
 		summary.RepoKey = event.RepoKey
@@ -323,6 +320,9 @@ func scanSessionItems(rows *sql.Rows) ([]SessionItem, error) {
 		if err := json.Unmarshal([]byte(payload), &item.Summary); err != nil {
 			return nil, err
 		}
+		// An older version may have stored a label the API refuses, which
+		// would fail every batch that includes it.
+		item.Summary.Repo = api.SafeRepo(item.Summary.Repo)
 		items = append(items, item)
 	}
 	return items, rows.Err()
@@ -424,13 +424,6 @@ func modelKey(v *string) string {
 		return "\x00unknown"
 	}
 	return *v
-}
-func sanitizeLabel(v string) string {
-	s := strings.TrimSpace(v)
-	if strings.Contains(s, "/") || strings.Contains(s, "\\") {
-		return ""
-	}
-	return s
 }
 func terminalEvent(v *string) bool {
 	if v == nil {
