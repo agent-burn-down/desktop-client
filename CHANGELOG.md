@@ -24,6 +24,12 @@ All notable changes to `burndown-cli` are documented here.
   under the cap, and the file now shrinks after eviction and the retention prune.
   An existing database is rewritten once, on the first start, to allow this
   (#104).
+- A `repo` or `repository` attribute from an agent is no longer uploaded when it
+  looks like a path, URL or credential. Session summaries also omit a label the
+  backend would reject, such as a directory name containing `api-key`, including
+  in summaries already queued (#113).
+- A `git` call that hangs is stopped after 3 seconds instead of stalling
+  ingestion (#113).
 
 ## [0.11.0] - 2026-12-24
 
