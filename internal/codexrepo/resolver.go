@@ -33,6 +33,7 @@ type Resolver struct {
 	cache       map[string]cacheEntry
 	claudeIndex map[string]string
 	claudeCache map[string]cacheEntry
+	declared    declaredVersion
 }
 
 type cacheEntry struct {
@@ -40,8 +41,7 @@ type cacheEntry struct {
 	size    int64
 	modTime time.Time
 	cwd     string
-	repo    string
-	repoKey string
+	project Identity
 }
 
 type sessionEvent struct {
@@ -95,11 +95,12 @@ func NewWithHomes(codexHome, claudeHome string) *Resolver {
 	}
 }
 
-// Identity is a session's repository attribution: a display label and the
-// matching repo_key. Either is "" when unknown.
+// Identity is a session's repository attribution: a display label, the matching
+// repo_key, and the rule that produced them. All are "" when unknown.
 type Identity struct {
 	Repo string
 	Key  string
+	Tier Tier
 }
 
 // Resolve returns the repository identity for conversationID. Missing,
@@ -107,8 +108,7 @@ type Identity struct {
 // interrupts telemetry. Both values come from one read of the session file, so
 // they cannot name different repositories.
 func (r *Resolver) Resolve(conversationID string) Identity {
-	entry := r.resolveEntry(conversationID)
-	return Identity{Repo: entry.repo, Key: entry.repoKey}
+	return r.resolveEntry(conversationID).project
 }
 
 func (r *Resolver) resolveEntry(conversationID string) cacheEntry {
@@ -119,6 +119,7 @@ func (r *Resolver) resolveEntry(conversationID string) cacheEntry {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
+	r.dropStaleCache()
 	path := r.findSession(conversationID)
 	if path == "" {
 		return cacheEntry{}
@@ -135,10 +136,9 @@ func (r *Resolver) resolveEntry(conversationID string) cacheEntry {
 		return cached
 	}
 
-	cwd := readLatestCWD(path, conversationID)
 	entry := cacheEntry{
 		path: path, size: info.Size(), modTime: info.ModTime(),
-		repo: canonicalRepo(cwd), repoKey: RepoKey(cwd),
+		project: identify(readLatestCWD(path, conversationID)),
 	}
 	r.cache[conversationID] = entry
 	return entry
@@ -149,8 +149,7 @@ func (r *Resolver) resolveEntry(conversationID string) cacheEntry {
 // individual JSONL records. As with Resolve, malformed or unreadable metadata
 // degrades to a zero Identity without interrupting telemetry.
 func (r *Resolver) ResolveClaude(sessionID string) Identity {
-	entry := r.resolveClaudeEntry(sessionID)
-	return Identity{Repo: entry.repo, Key: entry.repoKey}
+	return r.resolveClaudeEntry(sessionID).project
 }
 
 func (r *Resolver) resolveClaudeEntry(sessionID string) cacheEntry {
@@ -161,6 +160,7 @@ func (r *Resolver) resolveClaudeEntry(sessionID string) cacheEntry {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
+	r.dropStaleCache()
 	path := r.findClaudeSession(sessionID)
 	if path == "" {
 		return cacheEntry{}
@@ -180,10 +180,30 @@ func (r *Resolver) resolveClaudeEntry(sessionID string) cacheEntry {
 	cwd = readLatestClaudeCWD(path, sessionID, cwd, offset)
 	entry := cacheEntry{
 		path: path, size: info.Size(), modTime: info.ModTime(), cwd: cwd,
-		repo: canonicalRepo(cwd), repoKey: RepoKey(cwd),
+		project: identify(cwd),
 	}
 	r.claudeCache[sessionID] = entry
 	return entry
+}
+
+// dropStaleCache forgets resolved projects when the declarations file changes,
+// so `project set` applies to sessions that are already running.
+func (r *Resolver) dropStaleCache() {
+	version := currentDeclaredVersion()
+	if version == r.declared {
+		return
+	}
+	r.declared = version
+	clear(r.cache)
+	clear(r.claudeCache)
+}
+
+// identify returns cwd's project. An unreadable declarations file must not drop
+// telemetry, so it falls back to the automatic identity; `project show` reports
+// the error.
+func identify(cwd string) Identity {
+	project, _ := Attribute(cwd)
+	return project.Identity
 }
 
 func cacheUnchanged(cached cacheEntry, ok bool, path string, info os.FileInfo) bool {
@@ -352,7 +372,7 @@ func canonicalRepo(cwd string) string {
 
 // resolvedRepoPath resolves cwd to the path canonicalRepo derives its label
 // from: the git common (top-level) directory when cwd is inside a git repo,
-// otherwise cwd itself with any known worktree suffix collapsed off. RepoKey
+// otherwise cwd itself with any known worktree suffix collapsed off. Attribute
 // reuses this so its tier-2/3 keys are anchored to the same path canonicalRepo
 // already uses, keeping a worktree and its parent -- and any subdirectory of
 // either -- consistent between repo and repo_key.
@@ -381,7 +401,7 @@ func projectLabel(path string) string {
 
 func collapseWorktreePath(path string) string {
 	slashPath := filepath.ToSlash(path)
-	for _, marker := range []string{"/.claude/worktrees/", "/.codex/worktrees/", "/.worktrees/"} {
+	for _, marker := range worktreeMarkers {
 		if before, _, ok := strings.Cut(slashPath, marker); ok && before != "" {
 			return filepath.FromSlash(before)
 		}

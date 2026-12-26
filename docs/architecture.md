@@ -47,6 +47,10 @@ uses `~/.codex/sessions/**/*.jsonl` and archived sessions; Claude Code uses
 read. The latest working directory is preferred, Git worktrees are collapsed to
 their common repository, known agent worktree layouts are collapsed even after
 deletion, and non-Git directories use their directory name as the project key.
+A name declared with `project set` replaces all of that for its directory. Names
+are kept in `~/.burndown/projects.json`, not `config.json`, because the daemon
+rewrites `config.json` while it runs; the daemon picks up a change without a
+restart.
 Only that project label and a `repo_key` (see
 [Repository identity](privacy.md#repository-identity)) are attached before
 queueing. Missing or unreadable metadata leaves both unset and does not drop the

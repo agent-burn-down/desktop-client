@@ -136,6 +136,36 @@ client: it must be performed as a separate, auditable backend migration using
 the original event timestamps and session IDs, rather than mutating local queue
 history.
 
+## A directory reports as the wrong project
+
+See what a directory reports as, and which rule decided it:
+
+```
+burndown-cli project show --path ~/work/acme
+```
+
+A directory with no Git remote is identified by a hash of its path, so moving it,
+or using it on another machine, makes it a different project. Declare a name to
+give it the same identity everywhere:
+
+```
+burndown-cli project set acme --path ~/work/acme
+```
+
+- Subdirectories inherit the name. A Git repository inside the directory keeps
+  its own identity; declare a name on that repository to change it.
+- To report part of a monorepo as its own project, declare a name on that
+  subdirectory. It applies in every worktree of the repository.
+- The name replaces both the project label and its key for new telemetry.
+  Existing history stays under the old project, so a dashboard shows two projects
+  if you rename one you already use. A session already in progress keeps its old
+  project in its session summary.
+- Declarations are stored by path on this machine. After moving a directory, or on
+  another machine, run `project set` again with the same name.
+
+`burndown-cli project unset` goes back to the automatic identity. Declared names
+don't apply to Copilot CLI, whose telemetry carries no working directory.
+
 ## Copilot CLI sessions show an unknown project
 
 Copilot CLI's telemetry carries no working directory or repository, so the

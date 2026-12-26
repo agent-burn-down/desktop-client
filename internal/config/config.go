@@ -278,22 +278,23 @@ func (s *FileStore) Load() (*Config, error) {
 // Save writes the config atomically (temp file + rename) with dir 0700 and
 // file 0600 permissions.
 func (s *FileStore) Save(cfg *Config) error {
-	dir := filepath.Dir(s.path)
+	data, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encode config: %w", err)
+	}
+	return WriteFile(s.path, append(data, '\n'))
+}
+
+// WriteFile atomically replaces a file in the config directory (temp file +
+// rename), creating the directory if needed, with dir 0700 and file 0600.
+func WriteFile(path string, data []byte) error {
+	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, dirPerm); err != nil {
 		return fmt.Errorf("create config dir %s: %w", dir, err)
 	}
 	if err := os.Chmod(dir, dirPerm); err != nil {
 		return fmt.Errorf("set permissions on %s: %w", dir, err)
 	}
-	data, err := json.MarshalIndent(cfg, "", "  ")
-	if err != nil {
-		return fmt.Errorf("encode config: %w", err)
-	}
-	data = append(data, '\n')
-	return s.writeAtomic(dir, data)
-}
-
-func (s *FileStore) writeAtomic(dir string, data []byte) error {
 	tmp, err := os.CreateTemp(dir, ".config-*.tmp")
 	if err != nil {
 		return fmt.Errorf("create temp config in %s: %w", dir, err)
@@ -311,8 +312,8 @@ func (s *FileStore) writeAtomic(dir string, data []byte) error {
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("close temp config: %w", err)
 	}
-	if err := os.Rename(tmpName, s.path); err != nil {
-		return fmt.Errorf("rename temp config to %s: %w", s.path, err)
+	if err := os.Rename(tmpName, path); err != nil {
+		return fmt.Errorf("rename temp config to %s: %w", path, err)
 	}
 	return nil
 }
