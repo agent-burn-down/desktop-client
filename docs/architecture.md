@@ -71,6 +71,13 @@ pruned. The database uses incremental auto-vacuum so the file shrinks when rows
 are removed. The same database stores one revisioned, retry-safe metadata-only
 snapshot per observed session.
 
+Events and metric points are each limited to 50,000 rows, and session snapshots
+to 10,000. The three also share a 100 MB size limit. Over that limit, an event or
+metric enqueue removes delivered rows of its own kind first. It removes
+undelivered ones only if the rest of the database is 75 MB or less, so each queue
+keeps about 25 MB. Session snapshots are never removed for size. The file can
+therefore stay above 100 MB, where the row limits bound it.
+
 **uploader** — drains the queue to `POST /ingest/v1/events` on the cadence set by
 the backend policy (`flush_interval_seconds`, `max_batch_size`), which the daemon
 refreshes on each heartbeat. It also uploads session snapshots to

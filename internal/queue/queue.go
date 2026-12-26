@@ -34,6 +34,9 @@ const (
 	evictChunk      int64 = 512
 	// byteEvictChunk is the smallest step, so meeting the byte cap costs few extra rows.
 	byteEvictChunk int64 = 16
+	// reservedShare is the fraction (1/n) of the byte cap that each row queue keeps
+	// even when the other tables are what fill the file.
+	reservedShare int64 = 4
 	// autoVacuumIncremental is how PRAGMA auto_vacuum reports incremental mode.
 	autoVacuumIncremental int64 = 2
 	// timeLayout is a FIXED-WIDTH UTC layout used for every TEXT timestamp the
@@ -223,7 +226,7 @@ func (q *Queue) Enqueue(events []api.NormalizedEvent) error {
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit enqueue: %w", err)
 	}
-	return q.evictIfNeeded()
+	return q.evictIfNeeded("queue")
 }
 
 func insertEvents(tx *sql.Tx, events []api.NormalizedEvent, now string) error {
@@ -458,43 +461,42 @@ func (q *Queue) Check() error {
 	return nil
 }
 
-// evictIfNeeded drops rows until both the row and byte caps are satisfied:
-// acked (already-delivered) history first, then the oldest un-acked rows
-// (mirroring the reference deque's overflow). Callers must hold q.mu.
-func (q *Queue) evictIfNeeded() error {
+// evictIfNeeded drops rows from table (always "queue" or "metrics_queue") until
+// the row and byte caps are satisfied, or nothing more may be dropped. The other
+// tables share the file, so meeting the byte cap is not always possible from here.
+// Callers must hold q.mu.
+func (q *Queue) evictIfNeeded(table string) error {
 	for {
-		over, rows, used, err := q.overCap()
+		rows, err := q.scalar("SELECT COUNT(*) FROM " + table)
 		if err != nil {
 			return err
 		}
-		if !over {
+		used, err := q.usedBytes()
+		if err != nil {
+			return err
+		}
+		if rows <= q.maxRows && used <= q.maxBytes {
 			return nil
 		}
-		done, err := q.evictRound(rows, used)
+		done, err := q.evictRound(table, rows, used)
 		if err != nil || done {
 			return err
 		}
 	}
 }
 
-// overCap reports whether either capacity cap is exceeded, along with the
-// current row count and used bytes.
-func (q *Queue) overCap() (bool, int64, int64, error) {
-	rows, err := q.scalar("SELECT COUNT(*) FROM queue")
-	if err != nil {
-		return false, 0, 0, err
-	}
-	used, err := q.usedBytes()
-	if err != nil {
-		return false, 0, 0, err
-	}
-	return rows > q.maxRows || used > q.maxBytes, rows, used, nil
-}
-
 // evictRound deletes one batch of victims and vacuums. It reports done=true
 // when nothing more can be evicted.
-func (q *Queue) evictRound(rows, used int64) (bool, error) {
-	deleted, err := q.deleteVictims(q.evictTarget(rows, used))
+func (q *Queue) evictRound(table string, rows, used int64) (bool, error) {
+	ackedOnly := false
+	// The row cap is this table's own, so it applies whatever the others hold.
+	if rows <= q.maxRows {
+		var err error
+		if ackedOnly, err = q.crowdedOut(table, used); err != nil {
+			return false, err
+		}
+	}
+	deleted, err := q.deleteVictims(table, q.evictTarget(rows, used), ackedOnly)
 	if err != nil {
 		return false, err
 	}
@@ -507,6 +509,21 @@ func (q *Queue) evictRound(rows, used int64) (bool, error) {
 	return false, nil
 }
 
+// crowdedOut reports whether the other tables hold so much of the byte cap that
+// table could only meet it by shrinking below its reserved quarter, or not at
+// all. Its undelivered rows are then kept. This reads all of table's pages, so
+// call it only when over the cap.
+func (q *Queue) crowdedOut(table string, used int64) (bool, error) {
+	var own int64
+	err := q.db.QueryRow(
+		"SELECT COALESCE(SUM(pgsize), 0) FROM dbstat WHERE name IN (?, ?)",
+		table, "idx_"+table+"_state").Scan(&own)
+	if err != nil {
+		return false, fmt.Errorf("measure %s size: %w", table, err)
+	}
+	return used-own > q.maxBytes-q.maxBytes/reservedShare, nil
+}
+
 func (q *Queue) evictTarget(rows, used int64) int64 {
 	if over := rows - q.maxRows; over > 0 {
 		return max(over, evictChunk)
@@ -517,18 +534,18 @@ func (q *Queue) evictTarget(rows, used int64) int64 {
 }
 
 // deleteVictims removes up to n rows and, in the same transaction, adds any
-// undelivered ones to the persisted eviction total.
-func (q *Queue) deleteVictims(n int64) (int64, error) {
+// undelivered events to the persisted eviction total.
+func (q *Queue) deleteVictims(table string, n int64, ackedOnly bool) (int64, error) {
 	tx, err := q.db.Begin()
 	if err != nil {
 		return 0, fmt.Errorf("begin eviction: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	deleted, lost, err := deleteOldest(tx, n)
+	deleted, lost, err := deleteOldest(tx, table, n, ackedOnly)
 	if err != nil {
 		return 0, err
 	}
-	if lost > 0 {
+	if lost > 0 && table == "queue" {
 		if _, err := tx.Exec(
 			`INSERT INTO queue_counters(name, value) VALUES(?, ?)
 			 ON CONFLICT(name) DO UPDATE SET value = value + excluded.value`,
@@ -544,17 +561,24 @@ func (q *Queue) deleteVictims(n int64) (int64, error) {
 
 // deleteOldest deletes up to n rows and reports how many went in total and how
 // many of those had not been delivered.
-func deleteOldest(tx *sql.Tx, n int64) (deleted, lost int64, err error) {
+func deleteOldest(
+	tx *sql.Tx, table string, n int64, ackedOnly bool,
+) (deleted, lost int64, err error) {
 	// Acked rows are delivered history retained only for local stats, so they
 	// are sacrificed first; undelivered rows go oldest-first only after that.
 	// Leased rows go last, since the upload they are part of may yet succeed.
+	where := ""
+	if ackedOnly {
+		where = " WHERE state='acked'"
+	}
+	//nolint:gosec // G202: table and where are fixed internal literals, never caller/user input
 	rows, err := tx.Query(
-		`DELETE FROM queue WHERE id IN (
-			SELECT id FROM queue
+		`DELETE FROM `+table+` WHERE id IN (
+			SELECT id FROM `+table+where+`
 			ORDER BY (state='acked') DESC, (state='leased') ASC, id ASC LIMIT ?)
 		 RETURNING state`, n)
 	if err != nil {
-		return 0, 0, fmt.Errorf("evict rows: %w", err)
+		return 0, 0, fmt.Errorf("evict %s rows: %w", table, err)
 	}
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
@@ -568,7 +592,7 @@ func deleteOldest(tx *sql.Tx, n int64) (deleted, lost int64, err error) {
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return 0, 0, fmt.Errorf("evict rows: %w", err)
+		return 0, 0, fmt.Errorf("evict %s rows: %w", table, err)
 	}
 	return deleted, lost, nil
 }
