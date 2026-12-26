@@ -4,6 +4,8 @@ All notable changes to `burndown-cli` are documented here.
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-25
+
 ### Added
 
 - `burndown-cli project set <name>` reports a directory under a name you choose,
