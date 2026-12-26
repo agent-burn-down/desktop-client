@@ -62,11 +62,26 @@ System Settings > Notifications. Check there if you never see it.
 
 ## Events dropped
 
-The event queue holds 50,000 rows (and is capped at 100 MB). When it is full the
+The event queue holds 50,000 rows. `queue.db`, which also holds metric points and
+session snapshots, is limited to 100 MB. When either limit is passed the
 collector deletes delivered history first, then the oldest events that were never
-uploaded. Those cannot be recovered. The number dropped is logged (at most hourly
-while it continues), kept across restarts, and shown as `evicted` in `status`, as
-`events_evicted` on `/healthz`, and in the `doctor` queue check.
+uploaded. Those cannot be recovered. Over the row limit it deletes at least 512
+rows at a time; over the size limit, only about as many as it takes to get back
+under it.
+
+If metric points and session snapshots take up more than 75 MB, the size limit
+no longer deletes undelivered events, and `queue.db` can stay above 100 MB.
+Metric points follow the same rules, but dropped ones are not counted.
+
+The number of events dropped is logged (at most hourly while it continues), kept
+across restarts, and shown as `evicted` in `status`, as `events_evicted` on
+`/healthz`, and in the `doctor` queue check.
+
+A `queue.db` created by 0.11.0 or earlier is rewritten once so that it can shrink.
+This needs free disk space of about twice the file's size. If it fails, for
+example because the disk is full or another process holds the database, the
+collector starts anyway, logs a warning that mentions `auto_vacuum`, and tries
+again on the next start.
 
 `doctor` warns when 40,000 events are waiting. Check for a rejected key (above),
 an unreachable backend, or a stopped collector.
@@ -127,6 +142,41 @@ dropping telemetry. Historical repair is deliberately out of scope for the
 client: it must be performed as a separate, auditable backend migration using
 the original event timestamps and session IDs, rather than mutating local queue
 history.
+
+## A directory reports as the wrong project
+
+See what a directory reports as, and which rule decided it:
+
+```
+burndown-cli project show --path ~/work/acme
+```
+
+A directory with no Git remote is identified by a hash of its path, so moving it,
+or using it on another machine, makes it a different project. Declare a name to
+give it the same identity everywhere:
+
+```
+burndown-cli project set acme --path ~/work/acme
+```
+
+- Subdirectories inherit the name. A Git repository inside the directory keeps
+  its own identity; declare a name on that repository to change it.
+- To report part of a monorepo as its own project, declare a name on that
+  subdirectory. It applies in every worktree of the repository.
+- The name replaces both the project label and its key for new telemetry.
+  Existing history stays under the old project, so a dashboard shows two projects
+  if you rename one you already use. A session already in progress keeps its old
+  project in its session summary.
+- Declarations are stored by path on this machine. After moving a directory, or on
+  another machine, run `project set` again with the same name.
+
+If `git` doesn't answer within 3 seconds, for example on a hung network drive, the
+collector carries on as if `git` weren't installed. The session can then report
+its directory name and a path hash instead of the repository's. That result is
+kept until the session file changes or the collector restarts.
+
+`burndown-cli project unset` goes back to the automatic identity. Declared names
+don't apply to Copilot CLI, whose telemetry carries no working directory.
 
 ## Copilot CLI sessions show an unknown project
 

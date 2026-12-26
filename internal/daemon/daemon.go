@@ -92,7 +92,7 @@ func New(opts Options) (*Daemon, error) {
 
 // assemble constructs the queue-backed pipeline and receiver.
 func assemble(opts Options, dir string, logger *slog.Logger, logFile io.Closer) (*Daemon, error) {
-	q, err := queue.Open(dir+"/queue.db", queue.Options{})
+	q, err := openQueue(dir+"/queue.db", logger)
 	if err != nil {
 		return nil, err
 	}
@@ -125,6 +125,20 @@ func assemble(opts Options, dir string, logger *slog.Logger, logFile io.Closer) 
 		return nil, err
 	}
 	return d, nil
+}
+
+// openQueue opens the upload queue and logs a failed vacuum conversion, which
+// does not stop the collector.
+func openQueue(path string, logger *slog.Logger) (*queue.Queue, error) {
+	q, err := queue.Open(path, queue.Options{})
+	if err != nil {
+		return nil, err
+	}
+	if err := q.AutoVacuumErr(); err != nil {
+		logger.Warn("queue.db will not shrink until auto_vacuum can be enabled; "+
+			"retrying on next start", "path", path, "err", err)
+	}
+	return q, nil
 }
 
 // startReceiver builds and binds the loopback receiver.
@@ -194,36 +208,48 @@ func (d *Daemon) ingestEvents(
 
 // enrichRepos resolves repository attribution independently for each agent
 // session before filtering and durable queueing. A per-batch lookup cache avoids
-// rescanning the same active session for every record in one request.
+// rescanning the same active session for every record in one request. A repo
+// already supplied by the agent is kept, unless the user declared a project for
+// the directory; repo_key is still derived for it.
 func (d *Daemon) enrichRepos(events []api.NormalizedEvent) {
 	if d.repo != "" || d.repoResolver == nil {
 		return
 	}
-	resolved := make(map[string]string)
+	resolved := make(map[string]codexrepo.Identity)
 	for i := range events {
 		id := eventSessionID(events[i])
 		if id == "" {
 			continue
 		}
-		repo, seen := resolved[id]
+		identity, seen := resolved[id]
 		if !seen {
-			repo = d.resolveEventRepo(events[i], id)
-			resolved[id] = repo
+			identity = d.resolveEventRepo(events[i], id)
+			resolved[id] = identity
 		}
-		if repo != "" {
-			events[i].Repo = &repo
-		}
+		applyIdentity(&events[i], identity)
+	}
+}
+
+func applyIdentity(event *api.NormalizedEvent, identity codexrepo.Identity) {
+	declared := identity.Tier == codexrepo.TierDeclared
+	if declared || (event.Repo == nil && identity.Repo != "") {
+		event.Repo = &identity.Repo
+	}
+	if identity.Key != "" {
+		event.RepoKey = &identity.Key
 	}
 }
 
 func eventSessionID(event api.NormalizedEvent) string {
-	if event.Repo != nil || event.SessionID == nil {
+	if event.SessionID == nil {
 		return ""
 	}
 	return *event.SessionID
 }
 
-func (d *Daemon) resolveEventRepo(event api.NormalizedEvent, sessionID string) string {
+func (d *Daemon) resolveEventRepo(
+	event api.NormalizedEvent, sessionID string,
+) codexrepo.Identity {
 	if event.EventName != nil && strings.HasPrefix(*event.EventName, "codex.") {
 		return d.repoResolver.Resolve(sessionID)
 	}
@@ -231,10 +257,10 @@ func (d *Daemon) resolveEventRepo(event api.NormalizedEvent, sessionID string) s
 	// Copilot telemetry carries no working directory, so there is nothing to
 	// resolve against.
 	if event.EventName != nil && strings.HasPrefix(*event.EventName, "copilot.") {
-		return ""
+		return codexrepo.Identity{}
 	}
-	if repo := d.repoResolver.ResolveClaude(sessionID); repo != "" {
-		return repo
+	if identity := d.repoResolver.ResolveClaude(sessionID); identity.Repo != "" {
+		return identity
 	}
 	// Older Codex versions emitted unprefixed event names. Retaining this
 	// fallback attributes those sessions when their local metadata still exists.

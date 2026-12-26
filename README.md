@@ -231,8 +231,8 @@ burndown-cli stats
 
 The collector uploads metadata only. Free text never leaves your machine.
 
-Every uploaded event is built from a fixed allowlist. The normalizer copies these
-19 fields and nothing else:
+Every uploaded event is built from a fixed allowlist. The collector sends these
+20 fields and nothing else:
 
 | Field | Description |
 |-------|-------------|
@@ -254,6 +254,7 @@ Every uploaded event is built from a fixed allowlist. The normalizer copies thes
 | `cache_read_tokens` | Cache-read token count |
 | `cache_create_tokens` | Cache-write token count |
 | `repo` | Privacy-safe repository or project-directory name |
+| `repo_key` | Name you declared, normalized git remote, or salted path hash ([details](docs/privacy.md#repository-identity)) |
 | `error_message` | Error string, truncated to 2 KB |
 
 `error_message` is the only free-text field that passes through, and it is capped
@@ -280,6 +281,7 @@ older than the retention window are pruned automatically.
 | `setup` | Configure Claude Code, Codex, and Copilot CLI to export telemetry to the collector |
 | `serve` | Run the collector daemon (receiver, normalize, filter, queue, upload) |
 | `service` | Manage the background service (`install`, `start`, `status`, `stop`, `uninstall`) |
+| `project` | Choose the project a directory reports as (`set`, `unset`, `show`) |
 | `status` | Show daemon state, counters, and configuration |
 | `stats` | Show local daily tokens, cost, and top tools from retained events |
 | `doctor` | Run health checks and print remediation hints |

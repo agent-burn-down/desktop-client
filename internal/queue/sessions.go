@@ -184,11 +184,13 @@ func mergeSessionTimes(summary *api.SessionSummary, stamp string) {
 }
 
 func mergeSessionLabels(summary *api.SessionSummary, event api.NormalizedEvent) {
-	if summary.Repo == nil && event.Repo != nil {
-		repo := sanitizeLabel(*event.Repo)
-		if repo != "" {
-			summary.Repo = &repo
-		}
+	if summary.Repo == nil {
+		summary.Repo = api.SafeRepo(event.Repo)
+	}
+	// Not SafeRepo: a repo_key legitimately contains slashes and colons,
+	// and only the collector ever sets it.
+	if summary.RepoKey == nil {
+		summary.RepoKey = event.RepoKey
 	}
 	if summary.Source == nil && event.EventName != nil {
 		source := strings.SplitN(*event.EventName, ".", 2)[0]
@@ -318,6 +320,9 @@ func scanSessionItems(rows *sql.Rows) ([]SessionItem, error) {
 		if err := json.Unmarshal([]byte(payload), &item.Summary); err != nil {
 			return nil, err
 		}
+		// An older version may have stored a label the API refuses, which
+		// would fail every batch that includes it.
+		item.Summary.Repo = api.SafeRepo(item.Summary.Repo)
 		items = append(items, item)
 	}
 	return items, rows.Err()
@@ -375,7 +380,16 @@ func (q *Queue) PruneAckedSessions(cutoff time.Time) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	return res.RowsAffected()
+	deleted, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("prune sessions rows affected: %w", err)
+	}
+	if deleted > 0 {
+		if _, err := q.db.Exec("PRAGMA incremental_vacuum"); err != nil {
+			return deleted, fmt.Errorf("incremental vacuum after session prune: %w", err)
+		}
+	}
+	return deleted, nil
 }
 
 func eventStamp(raw *string, fallback time.Time) string {
@@ -410,13 +424,6 @@ func modelKey(v *string) string {
 		return "\x00unknown"
 	}
 	return *v
-}
-func sanitizeLabel(v string) string {
-	s := strings.TrimSpace(v)
-	if strings.Contains(s, "/") || strings.Contains(s, "\\") {
-		return ""
-	}
-	return s
 }
 func terminalEvent(v *string) bool {
 	if v == nil {

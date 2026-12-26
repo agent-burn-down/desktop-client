@@ -6,7 +6,6 @@ import (
 	"bufio"
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -33,6 +32,7 @@ type Resolver struct {
 	cache       map[string]cacheEntry
 	claudeIndex map[string]string
 	claudeCache map[string]cacheEntry
+	declared    declaredVersion
 }
 
 type cacheEntry struct {
@@ -40,8 +40,7 @@ type cacheEntry struct {
 	size    int64
 	modTime time.Time
 	cwd     string
-	repo    string
-	repoKey string
+	project Identity
 }
 
 type sessionEvent struct {
@@ -95,18 +94,20 @@ func NewWithHomes(codexHome, claudeHome string) *Resolver {
 	}
 }
 
-// Resolve returns the stable repository key for conversationID. Missing,
-// malformed, or unreadable metadata returns "" and never interrupts telemetry.
-func (r *Resolver) Resolve(conversationID string) string {
-	return r.resolveEntry(conversationID).repo
+// Identity is a session's repository attribution: a display label, the matching
+// repo_key, and the rule that produced them. All are "" when unknown.
+type Identity struct {
+	Repo string
+	Key  string
+	Tier Tier
 }
 
-// ResolveKey returns the privacy-safe repo_key counterpart to Resolve,
-// computed from the same cwd resolution and cached in the same entry so
-// calling both for one conversation never re-parses the session file or
-// shells out to git twice.
-func (r *Resolver) ResolveKey(conversationID string) string {
-	return r.resolveEntry(conversationID).repoKey
+// Resolve returns the repository identity for conversationID. Missing,
+// malformed, or unreadable metadata returns a zero Identity and never
+// interrupts telemetry. Both values come from one read of the session file, so
+// they cannot name different repositories.
+func (r *Resolver) Resolve(conversationID string) Identity {
+	return r.resolveEntry(conversationID).project
 }
 
 func (r *Resolver) resolveEntry(conversationID string) cacheEntry {
@@ -117,6 +118,7 @@ func (r *Resolver) resolveEntry(conversationID string) cacheEntry {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
+	r.dropStaleCache()
 	path := r.findSession(conversationID)
 	if path == "" {
 		return cacheEntry{}
@@ -133,27 +135,20 @@ func (r *Resolver) resolveEntry(conversationID string) cacheEntry {
 		return cached
 	}
 
-	cwd := readLatestCWD(path, conversationID)
 	entry := cacheEntry{
 		path: path, size: info.Size(), modTime: info.ModTime(),
-		repo: canonicalRepo(cwd), repoKey: RepoKey(cwd),
+		project: identify(readLatestCWD(path, conversationID)),
 	}
 	r.cache[conversationID] = entry
 	return entry
 }
 
-// ResolveClaude returns the stable repository key for a Claude session ID.
+// ResolveClaude returns the repository identity for a Claude session ID.
 // Claude stores sessions below ~/.claude/projects, with cwd metadata on the
 // individual JSONL records. As with Resolve, malformed or unreadable metadata
-// degrades to an empty repository without interrupting telemetry.
-func (r *Resolver) ResolveClaude(sessionID string) string {
-	return r.resolveClaudeEntry(sessionID).repo
-}
-
-// ResolveClaudeKey returns the repo_key counterpart to ResolveClaude; see
-// ResolveKey.
-func (r *Resolver) ResolveClaudeKey(sessionID string) string {
-	return r.resolveClaudeEntry(sessionID).repoKey
+// degrades to a zero Identity without interrupting telemetry.
+func (r *Resolver) ResolveClaude(sessionID string) Identity {
+	return r.resolveClaudeEntry(sessionID).project
 }
 
 func (r *Resolver) resolveClaudeEntry(sessionID string) cacheEntry {
@@ -164,6 +159,7 @@ func (r *Resolver) resolveClaudeEntry(sessionID string) cacheEntry {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
+	r.dropStaleCache()
 	path := r.findClaudeSession(sessionID)
 	if path == "" {
 		return cacheEntry{}
@@ -183,10 +179,30 @@ func (r *Resolver) resolveClaudeEntry(sessionID string) cacheEntry {
 	cwd = readLatestClaudeCWD(path, sessionID, cwd, offset)
 	entry := cacheEntry{
 		path: path, size: info.Size(), modTime: info.ModTime(), cwd: cwd,
-		repo: canonicalRepo(cwd), repoKey: RepoKey(cwd),
+		project: identify(cwd),
 	}
 	r.claudeCache[sessionID] = entry
 	return entry
+}
+
+// dropStaleCache forgets resolved projects when the declarations file changes,
+// so `project set` applies to sessions that are already running.
+func (r *Resolver) dropStaleCache() {
+	version := currentDeclaredVersion()
+	if version == r.declared {
+		return
+	}
+	r.declared = version
+	clear(r.cache)
+	clear(r.claudeCache)
+}
+
+// identify returns cwd's project. An unreadable declarations file must not drop
+// telemetry, so it falls back to the automatic identity; `project show` reports
+// the error.
+func identify(cwd string) Identity {
+	project, _ := Attribute(cwd)
+	return project.Identity
 }
 
 func cacheUnchanged(cached cacheEntry, ok bool, path string, info os.FileInfo) bool {
@@ -355,7 +371,7 @@ func canonicalRepo(cwd string) string {
 
 // resolvedRepoPath resolves cwd to the path canonicalRepo derives its label
 // from: the git common (top-level) directory when cwd is inside a git repo,
-// otherwise cwd itself with any known worktree suffix collapsed off. RepoKey
+// otherwise cwd itself with any known worktree suffix collapsed off. Attribute
 // reuses this so its tier-2/3 keys are anchored to the same path canonicalRepo
 // already uses, keeping a worktree and its parent -- and any subdirectory of
 // either -- consistent between repo and repo_key.
@@ -384,7 +400,7 @@ func projectLabel(path string) string {
 
 func collapseWorktreePath(path string) string {
 	slashPath := filepath.ToSlash(path)
-	for _, marker := range []string{"/.claude/worktrees/", "/.codex/worktrees/", "/.worktrees/"} {
+	for _, marker := range worktreeMarkers {
 		if before, _, ok := strings.Cut(slashPath, marker); ok && before != "" {
 			return filepath.FromSlash(before)
 		}
@@ -393,16 +409,8 @@ func collapseWorktreePath(path string) string {
 }
 
 func gitCommonRoot(path string) string {
-	// #nosec G204 -- git and every option are fixed; path is a single argument
-	// to -C and is never interpreted by a shell.
-	cmd := exec.Command("git", "-C", path, "rev-parse", "--path-format=absolute", "--git-common-dir")
-	cmd.Stderr = nil
-	out, err := cmd.Output()
-	if err != nil {
-		return ""
-	}
-	commonDir := strings.TrimSpace(string(out))
-	if commonDir == "" {
+	commonDir, err := gitOutput(path, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil || commonDir == "" {
 		return ""
 	}
 	if filepath.Base(commonDir) == ".git" {

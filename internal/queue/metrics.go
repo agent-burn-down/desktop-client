@@ -104,7 +104,7 @@ func (q *Queue) EnqueueMetrics(points []api.MetricPoint) error {
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit enqueue metrics: %w", err)
 	}
-	return q.evictMetricsIfNeeded()
+	return q.evictIfNeeded("metrics_queue")
 }
 
 func insertMetrics(tx *sql.Tx, points []api.MetricPoint, now string) error {
@@ -237,73 +237,6 @@ func (q *Queue) PruneAckedMetrics(cutoff time.Time) (int64, error) {
 		if _, err := q.db.Exec("PRAGMA incremental_vacuum"); err != nil {
 			return deleted, fmt.Errorf("incremental vacuum after metrics prune: %w", err)
 		}
-	}
-	return deleted, nil
-}
-
-// evictMetricsIfNeeded drops metrics_queue rows until both the row and byte
-// caps are satisfied, mirroring evictIfNeeded for the events queue. Byte size
-// is measured on the whole database file (both tables share one file), so
-// either queue's Enqueue path can trigger eviction of its own backlog rather
-// than the other table's. Callers must hold q.mu.
-func (q *Queue) evictMetricsIfNeeded() error {
-	for {
-		over, rows, err := q.overCapMetrics()
-		if err != nil {
-			return err
-		}
-		if !over {
-			return nil
-		}
-		done, err := q.evictMetricsRound(rows)
-		if err != nil || done {
-			return err
-		}
-	}
-}
-
-// overCapMetrics reports whether either capacity cap is exceeded, along with
-// the current metrics_queue row count.
-func (q *Queue) overCapMetrics() (bool, int64, error) {
-	rows, err := q.scalar("SELECT COUNT(*) FROM metrics_queue")
-	if err != nil {
-		return false, 0, err
-	}
-	size, err := q.sizeBytes()
-	if err != nil {
-		return false, 0, err
-	}
-	return rows > q.maxRows || size > q.maxBytes, rows, nil
-}
-
-// evictMetricsRound deletes one batch of victims and vacuums. It reports
-// done=true when nothing more can be evicted.
-func (q *Queue) evictMetricsRound(rows int64) (bool, error) {
-	deleted, err := q.deleteMetricsVictims(evictTarget(rows, q.maxRows))
-	if err != nil {
-		return false, err
-	}
-	if deleted == 0 {
-		return true, nil
-	}
-	if _, err := q.db.Exec("PRAGMA incremental_vacuum"); err != nil {
-		return false, fmt.Errorf("incremental vacuum: %w", err)
-	}
-	return false, nil
-}
-
-func (q *Queue) deleteMetricsVictims(n int64) (int64, error) {
-	// Acked rows are delivered history retained only for local stats, so they
-	// are sacrificed first; undelivered rows go oldest-first only after that.
-	res, err := q.db.Exec(
-		`DELETE FROM metrics_queue WHERE id IN (
-			SELECT id FROM metrics_queue ORDER BY (state='acked') DESC, id ASC LIMIT ?)`, n)
-	if err != nil {
-		return 0, fmt.Errorf("evict metrics rows: %w", err)
-	}
-	deleted, err := res.RowsAffected()
-	if err != nil {
-		return 0, fmt.Errorf("evict metrics rows affected: %w", err)
 	}
 	return deleted, nil
 }

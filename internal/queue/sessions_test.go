@@ -93,3 +93,47 @@ func TestSessionQueueTracksCompletedAndFailedOutcomes(t *testing.T) {
 		t.Fatalf("outcomes = %#v", outcomes)
 	}
 }
+
+// The API rejects the whole batch for one such label (api#173).
+func TestSessionSummaryOmitsLabelTheAPIRefuses(t *testing.T) {
+	q := openTemp(t, Options{})
+	session, repo := "session-marker", "api-key-rotator"
+	event := api.NormalizedEvent{SessionID: &session, Repo: &repo}
+	if _, err := q.UpsertSessionEvents([]api.NormalizedEvent{event}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	leased, err := q.LeaseSessionsBatch(10, time.Minute)
+	if err != nil || len(leased) != 1 || leased[0].Summary.Repo != nil {
+		t.Fatalf("leased = %+v, %v; want one summary with nil repo", leased, err)
+	}
+}
+
+func TestStoredSessionLabelIsCheckedWhenLeased(t *testing.T) {
+	q := openTemp(t, Options{})
+	if _, err := q.db.Exec(`INSERT INTO sessions_queue(session_id, payload, updated_at, created_at)
+		VALUES('old', '{"session_id":"old","repo":"api-key-rotator"}', '', '')`); err != nil {
+		t.Fatal(err)
+	}
+	leased, err := q.LeaseSessionsBatch(10, time.Minute)
+	if err != nil || len(leased) != 1 || leased[0].Summary.Repo != nil {
+		t.Fatalf("leased = %+v, %v; want one summary with nil repo", leased, err)
+	}
+}
+
+func TestRefusedLabelDoesNotBlockALaterOne(t *testing.T) {
+	q := openTemp(t, Options{})
+	session, unsafeRepo, repo := "session-later", "git@host:repo", "api"
+	for _, label := range []*string{&unsafeRepo, &repo} {
+		event := api.NormalizedEvent{SessionID: &session, Repo: label}
+		if _, err := q.UpsertSessionEvents([]api.NormalizedEvent{event}, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	leased, err := q.LeaseSessionsBatch(10, time.Minute)
+	if err != nil || len(leased) != 1 {
+		t.Fatalf("lease = %d, %v", len(leased), err)
+	}
+	if got := leased[0].Summary.Repo; got == nil || *got != repo {
+		t.Fatalf("repo = %v, want %q", got, repo)
+	}
+}

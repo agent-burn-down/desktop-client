@@ -10,6 +10,7 @@ type MetricPoint struct {
 	Timestamp  *string `json:"timestamp"`
 	Model      *string `json:"model"`
 	Repo       *string `json:"repo"`
+	RepoKey    *string `json:"repo_key"`
 	SessionID  *string `json:"session_id"`
 	// PointID is the client-minted UUIDv7 idempotency key (queue.MetricItem.
 	// PointID), attached when the queue hands a batch to the uploader — never

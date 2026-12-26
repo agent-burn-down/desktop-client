@@ -23,7 +23,7 @@ func TestResolveUsesLatestTurnContextAndRefreshesCache(t *testing.T) {
 			line("turn_context", "", latest))
 
 	r := New(home)
-	if got := r.Resolve(testConversationID); got != "latest-repo" {
+	if got := r.Resolve(testConversationID).Repo; got != "latest-repo" {
 		t.Fatalf("Resolve = %q, want latest-repo", got)
 	}
 
@@ -35,7 +35,7 @@ func TestResolveUsesLatestTurnContextAndRefreshesCache(t *testing.T) {
 	}
 	_, _ = f.WriteString(line("turn_context", "", next))
 	_ = f.Close()
-	if got := r.Resolve(testConversationID); got != "next-repo" {
+	if got := r.Resolve(testConversationID).Repo; got != "next-repo" {
 		t.Fatalf("Resolve after append = %q, want next-repo", got)
 	}
 }
@@ -46,7 +46,7 @@ func TestResolveFindsArchivedSession(t *testing.T) {
 	mustMkdir(t, repo)
 	path := filepath.Join(home, "archived_sessions", "rollout-2026-07-14T00-00-00-"+testConversationID+".jsonl")
 	writeSession(t, path, line("session_meta", testConversationID, repo))
-	if got := New(home).Resolve(testConversationID); got != "archived-repo" {
+	if got := New(home).Resolve(testConversationID).Repo; got != "archived-repo" {
 		t.Fatalf("Resolve archived = %q, want archived-repo", got)
 	}
 }
@@ -63,7 +63,7 @@ func TestResolveClaudeUsesLatestCWDAndDirectoryFallback(t *testing.T) {
 		claudeLine(first)+claudeLine(latest))
 
 	r := NewWithHomes(codexHome, claudeHome)
-	if got := r.ResolveClaude(testConversationID); got != "latest-plain-project" {
+	if got := r.ResolveClaude(testConversationID).Repo; got != "latest-plain-project" {
 		t.Fatalf("ResolveClaude = %q, want latest-plain-project", got)
 	}
 
@@ -75,7 +75,7 @@ func TestResolveClaudeUsesLatestCWDAndDirectoryFallback(t *testing.T) {
 	}
 	_, _ = f.WriteString(claudeLine(next))
 	_ = f.Close()
-	if got := r.ResolveClaude(testConversationID); got != "next-plain-project" {
+	if got := r.ResolveClaude(testConversationID).Repo; got != "next-plain-project" {
 		t.Fatalf("ResolveClaude after append = %q, want next-plain-project", got)
 	}
 }
@@ -86,7 +86,7 @@ func TestResolveClaudeCollapsesDeletedKnownWorktreePath(t *testing.T) {
 	writeSession(t, path, claudeLine(
 		"/Users/test/code/project/.claude/worktrees/worktree-1234/nested"))
 
-	if got := NewWithHomes(t.TempDir(), claudeHome).ResolveClaude(testConversationID); got != "project" {
+	if got := NewWithHomes(t.TempDir(), claudeHome).ResolveClaude(testConversationID).Repo; got != "project" {
 		t.Fatalf("ResolveClaude deleted worktree = %q, want project", got)
 	}
 }
@@ -106,7 +106,7 @@ func TestResolveMultipleConversationsIndependently(t *testing.T) {
 	r := New(home)
 	for i, id := range ids {
 		want := fmt.Sprintf("simultaneous-repo-%d", i+1)
-		if got := r.Resolve(id); got != want {
+		if got := r.Resolve(id).Repo; got != want {
 			t.Errorf("Resolve(%q) = %q, want %q", id, got, want)
 		}
 	}
@@ -132,7 +132,7 @@ func TestResolveCollapsesGitWorktreeToCanonicalRepo(t *testing.T) {
 	writeSession(t, path, line("session_meta", testConversationID, filepath.Join(worktree, "nested")))
 	mustMkdir(t, filepath.Join(worktree, "nested"))
 
-	if got := New(home).Resolve(testConversationID); got != "canonical-repo" {
+	if got := New(home).Resolve(testConversationID).Repo; got != "canonical-repo" {
 		t.Fatalf("Resolve worktree = %q, want canonical-repo", got)
 	}
 }
@@ -143,14 +143,14 @@ func TestResolveMissingMalformedAndUnreadableDegradesSafely(t *testing.T) {
 	writeSession(t, path, "not json\n"+line("session_meta", testConversationID, ""))
 	r := New(home)
 	for _, id := range []string{"", "not-a-uuid", testConversationID} {
-		if got := r.Resolve(id); got != "" {
+		if got := r.Resolve(id).Repo; got != "" {
 			t.Fatalf("Resolve(%q) = %q, want unknown", id, got)
 		}
 	}
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	if got := r.Resolve(testConversationID); got != "" {
+	if got := r.Resolve(testConversationID).Repo; got != "" {
 		t.Fatalf("Resolve removed file = %q, want unknown", got)
 	}
 }
@@ -186,10 +186,10 @@ func TestResolveKeyCachedAlongsideRepo(t *testing.T) {
 	writeSession(t, path, line("session_meta", testConversationID, repo))
 
 	r := New(home)
-	if got := r.Resolve(testConversationID); got != "keyed-repo" {
+	if got := r.Resolve(testConversationID).Repo; got != "keyed-repo" {
 		t.Fatalf("Resolve = %q, want keyed-repo", got)
 	}
-	if got := r.ResolveKey(testConversationID); got == "" || !strings.HasPrefix(got, "local:") {
+	if got := r.Resolve(testConversationID).Key; got == "" || !strings.HasPrefix(got, "local:") {
 		t.Fatalf("ResolveKey = %q, want local: prefix", got)
 	}
 }
@@ -203,20 +203,20 @@ func TestResolveClaudeKeyCachedAlongsideRepo(t *testing.T) {
 	writeSession(t, path, claudeLine(repo))
 
 	r := NewWithHomes(codexHome, claudeHome)
-	if got := r.ResolveClaude(testConversationID); got != "claude-keyed-repo" {
+	if got := r.ResolveClaude(testConversationID).Repo; got != "claude-keyed-repo" {
 		t.Fatalf("ResolveClaude = %q, want claude-keyed-repo", got)
 	}
-	if got := r.ResolveClaudeKey(testConversationID); got == "" || !strings.HasPrefix(got, "local:") {
+	if got := r.ResolveClaude(testConversationID).Key; got == "" || !strings.HasPrefix(got, "local:") {
 		t.Fatalf("ResolveClaudeKey = %q, want local: prefix", got)
 	}
 }
 
 func TestResolveKeyEmptyWhenUnresolvable(t *testing.T) {
 	r := New(t.TempDir())
-	if got := r.ResolveKey("not-a-uuid"); got != "" {
+	if got := r.Resolve("not-a-uuid").Key; got != "" {
 		t.Fatalf("ResolveKey(invalid id) = %q, want \"\"", got)
 	}
-	if got := r.ResolveKey(testConversationID); got != "" {
+	if got := r.Resolve(testConversationID).Key; got != "" {
 		t.Fatalf("ResolveKey(unknown session) = %q, want \"\"", got)
 	}
 }

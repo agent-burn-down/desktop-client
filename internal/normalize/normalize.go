@@ -89,9 +89,18 @@ func flattenLogRecord(record any, repo string) *api.NormalizedEvent {
 		OutputTokens:      intOrNil(pyOr(attrs["output_tokens"], attrs["output_token_count"])),
 		CacheReadTokens:   intOrNil(pyOr(cacheReadAliases(attrs)...)),
 		CacheCreateTokens: intOrNil(attrs["cache_creation_tokens"]),
-		Repo:              asString(pyOr(repo, attrs["repo"], attrs["repository"])),
+		Repo:              repoLabel(repo, attrs),
 		ErrorMessage:      truncated(asString(pyOr(attrs["error"], attrs["error.message"]))),
 	}
+}
+
+// repoLabel returns the fixed label when there is one, and otherwise the
+// agent's repo attribute if it is safe to upload.
+func repoLabel(fixed string, attrs map[string]any) *string {
+	if fixed != "" {
+		return &fixed
+	}
+	return api.SafeRepo(asString(pyOr(attrs["repo"], attrs["repository"])))
 }
 
 const (

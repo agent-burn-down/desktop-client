@@ -47,8 +47,14 @@ uses `~/.codex/sessions/**/*.jsonl` and archived sessions; Claude Code uses
 read. The latest working directory is preferred, Git worktrees are collapsed to
 their common repository, known agent worktree layouts are collapsed even after
 deletion, and non-Git directories use their directory name as the project key.
-Only that project label is attached before queueing. Missing or unreadable
-metadata leaves `repo` unset and does not drop the event.
+A name declared with `project set` replaces all of that for its directory. Names
+are kept in `~/.burndown/projects.json`, not `config.json`, because the daemon
+rewrites `config.json` while it runs; the daemon picks up a change without a
+restart.
+Only that project label and a `repo_key` (see
+[Repository identity](privacy.md#repository-identity)) are attached before
+queueing. Missing or unreadable metadata leaves both unset and does not drop the
+event. Each `git` call is limited to 3 seconds.
 
 **filter** — drops events that are not worth uploading and enforces the metadata
 contract before anything reaches the queue.
@@ -61,8 +67,16 @@ the two totals therefore reconcile for telemetry observed by the daemon.
 **queue** — a local SQLite database (`~/.burndown/queue.db`) that persists events
 across restarts and network outages. Uploaded rows are retained for the
 configured window (default 7 days) so `stats` can summarize local usage, then
-pruned. The same database stores one revisioned, retry-safe metadata-only
+pruned. The database uses incremental auto-vacuum so the file shrinks when rows
+are removed. The same database stores one revisioned, retry-safe metadata-only
 snapshot per observed session.
+
+Events and metric points are each limited to 50,000 rows, and session snapshots
+to 10,000. The three also share a 100 MB size limit. Over that limit, an event or
+metric enqueue removes delivered rows of its own kind first. It removes
+undelivered ones only if the rest of the database is 75 MB or less, so each queue
+keeps about 25 MB. Session snapshots are never removed for size. The file can
+therefore stay above 100 MB, where the row limits bound it.
 
 **uploader** — drains the queue to `POST /ingest/v1/events` on the cadence set by
 the backend policy (`flush_interval_seconds`, `max_batch_size`), which the daemon
@@ -97,5 +111,6 @@ so a stopping collector can finish its final upload. The service runs
 else the `--port` already in the installed plist, else the saved `receiver_port`,
 else 8765. `serve` without `--port` uses the saved port, and saves its port only
 once it has bound it. If `service install --repo <name>` is supplied, the
-service also passes the repository override to `serve`. The service writes stdout and stderr to
-`~/.burndown/logs/collector.out.log` and `~/.burndown/logs/collector.err.log`.
+service also passes the repository override to `serve`. The service writes
+stdout and stderr to `~/.burndown/logs/collector.out.log` and
+`~/.burndown/logs/collector.err.log`.

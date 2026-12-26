@@ -4,9 +4,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"net/url"
-	"os/exec"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 // fallbackHashHexLen is the length of the hex-encoded tier-3 key body: the
@@ -20,62 +20,95 @@ const fallbackHashHexLen = 12
 // single-letter host so a Windows drive ("C:\...") isn't mistaken for one.
 var scpLikeRemote = regexp.MustCompile(`^(?:[^@/\s]+@)?([^/\s:]+):(.+)$`)
 
-// RepoKey returns a privacy-safe, stable identity for cwd suitable for
-// correlating one repository's telemetry across clones and machines without
-// ever transmitting a filesystem path. Three tiers, first match wins:
+// remoteHost matches a bare host name or SSH alias.
+var remoteHost = regexp.MustCompile(`^[a-z0-9._-]+$`)
+
+// remotePath allows only what repository paths are made of. git stores
+// malformed remotes too, and their paths can carry credentials or parameters
+// that parsing doesn't recognize, so anything else falls back to the hash.
+var remotePath = regexp.MustCompile(`^[\p{L}\p{M}\p{N} ._+/-]+$`)
+
+// tokenSegment matches a path segment that starts like a GitHub or GitLab
+// access token, as in a caching proxy's URL.
+var tokenSegment = regexp.MustCompile(`(?:^|/)(?:gh[pousr]_|github_pat_|glpat-)`)
+
+// maxRemoteKeyLen matches the longest repo_key the API accepts.
+const maxRemoteKeyLen = 240
+
+// Tier says which rule produced an Identity.
+type Tier string
+
+// The tiers, in the order they are tried.
+const (
+	TierDeclared Tier = "declared"
+	TierRemote   Tier = "remote"
+	TierHashed   Tier = "hashed"
+)
+
+// Attribution is the project a directory reports as, and why.
+type Attribution struct {
+	Identity
+	// DeclaredPath is the directory the project was declared on, which can be
+	// a parent of the one asked about. Set only for TierDeclared.
+	DeclaredPath string
+}
+
+// Attribute returns the project cwd reports as. Its repo_key is a privacy-safe,
+// stable identity suitable for correlating one repository's telemetry across
+// clones and machines without ever transmitting a filesystem path. Three tiers,
+// first match wins:
 //
-//  1. named:<slug> -- a user-declared override. No config surface exists for
-//     this yet (lands in #78); namedRepoKey always falls through today.
+//  1. named:<slug> -- declared by the user with `project set`. The slug is
+//     also the label.
 //  2. <host>/<owner>/<name> -- the git origin remote, normalized.
 //  3. local:<12 hex> -- a salted hash of the resolved repo path, when no
 //     usable remote exists.
 //
-// RepoKey returns "" exactly when canonicalRepo(cwd) does: an unresolvable
-// cwd stays unattributed. A directory that resolves but isn't a git
-// repository -- including a workspace root containing git repos as children
-// -- still gets a tier-3 key, distinct from any child repo's key.
+// Without a declaration, the result is zero exactly when canonicalRepo(cwd) is
+// "": an unresolvable cwd stays unattributed. A directory that resolves but
+// isn't a git repository -- including a workspace root containing git repos as
+// children -- still gets a tier-3 key, distinct from any child repo's key.
 //
-// Like canonicalRepo, resolution never fails: a missing git binary, a
-// timeout, or a malformed remote falls through to the next tier rather than
-// erroring, so a caller can always attach RepoKey's result to an event.
-func RepoKey(cwd string) string {
-	if canonicalRepo(cwd) == "" {
-		return ""
+// The result is always usable: a missing git binary, a timeout, or a malformed
+// remote falls through to the next tier. So does an unreadable declarations
+// file, which is the only error returned.
+func Attribute(cwd string) (Attribution, error) {
+	if strings.TrimSpace(cwd) == "" {
+		return Attribution{}, nil
 	}
-	path := resolvedRepoPath(cwd)
-	if named := namedRepoKey(path); named != "" {
-		return "named:" + named
+	slug, declaredOn, err := lookupDeclared(cwd)
+	if slug != "" {
+		return Attribution{
+			Identity:     Identity{Repo: slug, Key: "named:" + slug, Tier: TierDeclared},
+			DeclaredPath: declaredOn,
+		}, nil
 	}
-	if remote := gitOriginRemote(path); remote != "" {
-		if key := normalizeRemote(remote); key != "" {
-			return key
-		}
-	}
-	return "local:" + fallbackHash(path)
+	return inferAttribution(cwd), err
 }
 
-// namedRepoKey resolves a user-declared "named:<slug>" override for the
-// resolved repo path from collector-local config. Returning the bare slug
-// (RepoKey adds the "named:" prefix) keeps this seam a drop-in for #78,
-// which lands the actual config read; today it always falls through.
-func namedRepoKey(_ string) string {
-	return ""
+// inferAttribution derives cwd's project from its git remote or path.
+func inferAttribution(cwd string) Attribution {
+	label := canonicalRepo(cwd)
+	if label == "" {
+		return Attribution{}
+	}
+	path := resolvedRepoPath(cwd)
+	if key := normalizeRemote(gitOriginRemote(path)); key != "" {
+		return Attribution{Identity: Identity{Repo: label, Key: key, Tier: TierRemote}}
+	}
+	key := "local:" + fallbackHash(path)
+	return Attribution{Identity: Identity{Repo: label, Key: key, Tier: TierHashed}}
 }
 
 // gitOriginRemote reads the origin remote URL for the git repository at
 // path, or "" if there is none (not a repo, no origin, git missing, or the
 // command errors or times out).
 func gitOriginRemote(path string) string {
-	// #nosec G204 -- git and every option are fixed; path is a single
-	// argument to -C and is never interpreted by a shell, matching
-	// gitCommonRoot's hardening.
-	cmd := exec.Command("git", "-C", path, "remote", "get-url", "origin")
-	cmd.Stderr = nil
-	out, err := cmd.Output()
+	out, err := gitOutput(path, "remote", "get-url", "origin")
 	if err != nil {
 		return ""
 	}
-	return strings.TrimSpace(string(out))
+	return out
 }
 
 // normalizeRemote turns a git origin remote into a "<host>/<owner>/<name>"
@@ -85,21 +118,25 @@ func gitOriginRemote(path string) string {
 // produce the same key. Userinfo (including a token in place of a username)
 // and the port are always stripped. A file:// remote or anything that looks
 // like a local path is rejected rather than normalized, so a path can never
-// reach the wire through this tier; RepoKey falls back to the hashed tier.
+// reach the wire through this tier; the key falls back to the hashed tier.
 func normalizeRemote(remote string) string {
 	remote = strings.TrimSpace(remote)
 	if remote == "" {
 		return ""
 	}
 	host, path, ok := parseRemote(remote)
-	if !ok || host == "" || path == "" {
+	if !ok || !remoteHost.MatchString(host) || !isRepoPath(path) {
 		return ""
 	}
 	key := host + "/" + path
-	if looksLikeLocalPath(key) {
+	if utf8.RuneCountInString(key) > maxRemoteKeyLen || looksLikeLocalPath(key) {
 		return ""
 	}
 	return key
+}
+
+func isRepoPath(path string) bool {
+	return remotePath.MatchString(path) && !tokenSegment.MatchString(path)
 }
 
 func parseRemote(remote string) (host, path string, ok bool) {
@@ -114,6 +151,11 @@ func parseRemote(remote string) (host, path string, ok bool) {
 	}
 	u, err := url.Parse(remote)
 	if err != nil || u.Host == "" {
+		return "", "", false
+	}
+	// Clone URLs have neither. A password containing "/" and "#" or "?" parses
+	// as a host and path followed by one of these, so the key would hold it.
+	if u.RawQuery != "" || u.Fragment != "" {
 		return "", "", false
 	}
 	switch strings.ToLower(u.Scheme) {
@@ -157,7 +199,7 @@ func isDriveLetter(host string) bool {
 // a key must never carry one of the markers the collector's privacy
 // guarantee forbids on the wire (see docs/privacy.md).
 func looksLikeLocalPath(key string) bool {
-	for _, marker := range []string{"/users/", "/home/", "~"} {
+	for _, marker := range []string{"/users/", "/home/", "/homes/", "~"} {
 		if strings.Contains(key, marker) {
 			return true
 		}

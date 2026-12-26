@@ -9,6 +9,40 @@ All notable changes to `burndown-cli` are documented here.
 - Accept the documented `serve --repo` override and support the same option for
   the background collector via `service install --repo` (#105).
 
+## [0.12.0] - 2026-12-25
+
+### Added
+
+- `burndown-cli project set <name>` reports a directory under a name you choose,
+  for directories with no Git remote and for parts of a monorepo. `project show`
+  prints what a directory reports as and why, and `project unset` goes back to the
+  automatic identity. Subdirectories inherit the name; Git repositories inside the
+  directory don't. The name is uploaded, the path isn't (#78).
+- Events and session summaries carry `repo_key`, so the backend can tell apart two
+  projects that share a directory name. It's the `origin` remote reduced to host
+  and path (`github.com/owner/name`), or a salted hash of the project path when
+  there's no usable remote. The path itself is never sent. See
+  [Repository identity](docs/privacy.md#repository-identity) (#76).
+
+### Fixed
+
+- A `queue.db` over 100 MB no longer has its whole event and metric queue deleted
+  on the next enqueue. Only enough of the oldest rows are removed to get back
+  under the cap, and the file now shrinks after eviction and the retention prune.
+  An existing database is rewritten once, on the first start, to allow this
+  (#104).
+- Large session summaries or metrics no longer empty the event queue, and large
+  events no longer empty the metric queue. When the rest of `queue.db` is over
+  75 MB, the size limit removes only delivered rows from a queue, and the file can
+  stay above 100 MB. Metric points being uploaded are now removed last, and the
+  file shrinks after the session retention prune (#115).
+- A `repo` or `repository` attribute from an agent is no longer uploaded when it
+  looks like a path, URL or credential. Session summaries also omit a label the
+  backend would reject, such as a directory name containing `api-key`, including
+  in summaries already queued (#113).
+- A `git` call that hangs is stopped after 3 seconds instead of stalling
+  ingestion (#113).
+
 ## [0.11.0] - 2026-12-24
 
 ### Added

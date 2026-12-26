@@ -49,3 +49,37 @@ func TestSendSessionsRejectsOversizedBatch(t *testing.T) {
 		t.Fatal("expected oversized batch error")
 	}
 }
+
+func TestSessionSummarySerializesExactKeySet(t *testing.T) {
+	assertExactKeys(t, SessionSummary{}, []string{
+		"session_id", "updated_at", "started_at", "last_activity_at", "ended_at", "title",
+		"summary", "repo", "repo_key", "workspace_label", "model", "models",
+		"model_breakdown_complete", "source", "outcome", "stop_reason", "duration_ms",
+		"input_tokens", "output_tokens", "cache_read_tokens", "cache_create_tokens",
+		"cost_usd", "tool_calls", "error_count",
+	}, "repo_key")
+}
+
+// assertExactKeys fails unless wire serializes to exactly want, with nullKey null.
+func assertExactKeys(t *testing.T, wire any, want []string, nullKey string) {
+	t.Helper()
+	data, err := json.Marshal(wire)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	var got map[string]json.RawMessage
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if len(got) != len(want) {
+		t.Errorf("got %d keys, want %d: %s", len(got), len(want), data)
+	}
+	for _, key := range want {
+		if _, ok := got[key]; !ok {
+			t.Errorf("missing key %q", key)
+		}
+	}
+	if string(got[nullKey]) != "null" {
+		t.Errorf("%s = %s, want null", nullKey, got[nullKey])
+	}
+}

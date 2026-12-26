@@ -20,6 +20,7 @@ type SessionSummary struct {
 	Title                  *string             `json:"title"`
 	Summary                *string             `json:"summary"`
 	Repo                   *string             `json:"repo"`
+	RepoKey                *string             `json:"repo_key"`
 	WorkspaceLabel         *string             `json:"workspace_label"`
 	Model                  *string             `json:"model"`
 	Models                 []SessionModelUsage `json:"models"`

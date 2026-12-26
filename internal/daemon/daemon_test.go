@@ -21,6 +21,7 @@ import (
 
 func TestEnrichReposUsesClaudeSessionMetadata(t *testing.T) {
 	const sessionID = "8ef3ffe2-1bcb-424d-8a7b-053628ba438d"
+	t.Setenv(config.EnvConfigDir, t.TempDir())
 	claudeHome := t.TempDir()
 	project := filepath.Join(t.TempDir(), "plain-directory-project")
 	if err := os.MkdirAll(project, 0o700); err != nil {
@@ -50,6 +51,7 @@ type backendMock struct {
 	mu       sync.Mutex
 	events   []api.NormalizedEvent
 	metrics  []api.MetricPoint
+	sessions []api.SessionSummary
 	policy   api.Policy
 	downEvts bool
 }
@@ -86,6 +88,16 @@ func (b *backendMock) server(t *testing.T) *httptest.Server {
 		b.metrics = append(b.metrics, req.Points...)
 		_ = json.NewEncoder(w).Encode(api.Counts{Accepted: len(req.Points)})
 	})
+	mux.HandleFunc("/ingest/v1/sessions", func(w http.ResponseWriter, r *http.Request) {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		var req struct {
+			Sessions []api.SessionSummary `json:"sessions"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		b.sessions = append(b.sessions, req.Sessions...)
+		_ = json.NewEncoder(w).Encode(api.Counts{Accepted: len(req.Sessions)})
+	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return srv
@@ -101,6 +113,12 @@ func (b *backendMock) deliveredMetrics() []api.MetricPoint {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return append([]api.MetricPoint(nil), b.metrics...)
+}
+
+func (b *backendMock) deliveredSessions() []api.SessionSummary {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]api.SessionSummary(nil), b.sessions...)
 }
 
 // otlpFixture is a realistic OTLP/HTTP logs payload: one api_request, one
