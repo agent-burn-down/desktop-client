@@ -24,6 +24,11 @@ All notable changes to `burndown-cli` are documented here.
   under the cap, and the file now shrinks after eviction and the retention prune.
   An existing database is rewritten once, on the first start, to allow this
   (#104).
+- Large session summaries or metrics no longer empty the event queue, and large
+  events no longer empty the metric queue. When the rest of `queue.db` is over
+  75 MB, the size limit removes only delivered rows from a queue, and the file can
+  stay above 100 MB. Metric points being uploaded are now removed last, and the
+  file shrinks after the session retention prune (#115).
 
 ## [0.11.0] - 2026-12-24
 

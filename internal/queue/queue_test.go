@@ -164,8 +164,10 @@ func TestEvictionRespectsRowCap(t *testing.T) {
 }
 
 func TestEvictionRespectsByteCap(t *testing.T) {
-	// Tiny byte cap forces eviction regardless of row count.
-	q := openTemp(t, Options{MaxBytes: 32 * 1024})
+	// A small byte cap forces eviction regardless of row count. It has to leave
+	// room beside the empty schema, or the events are not what is filling it.
+	const byteCap = 256 * 1024
+	q := openTemp(t, Options{MaxBytes: byteCap})
 	for i := 0; i < 40; i++ {
 		if err := q.Enqueue(sampleEvents(50)); err != nil {
 			t.Fatal(err)
@@ -173,7 +175,7 @@ func TestEvictionRespectsByteCap(t *testing.T) {
 	}
 	size, _ := q.usedBytes()
 	// Allow one chunk of slack: eviction runs after each enqueue commit.
-	if size > 32*1024+evictChunk*512 {
+	if size > byteCap+evictChunk*512 {
 		t.Fatalf("db size %d far exceeds byte cap", size)
 	}
 	s, _ := q.Stats()

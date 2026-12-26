@@ -380,7 +380,16 @@ func (q *Queue) PruneAckedSessions(cutoff time.Time) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	return res.RowsAffected()
+	deleted, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("prune sessions rows affected: %w", err)
+	}
+	if deleted > 0 {
+		if _, err := q.db.Exec("PRAGMA incremental_vacuum"); err != nil {
+			return deleted, fmt.Errorf("incremental vacuum after session prune: %w", err)
+		}
+	}
+	return deleted, nil
 }
 
 func eventStamp(raw *string, fallback time.Time) string {

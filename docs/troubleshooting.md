@@ -62,11 +62,18 @@ System Settings > Notifications. Check there if you never see it.
 
 ## Events dropped
 
-The event queue holds 50,000 rows (and is capped at 100 MB). When it is full the
+The event queue holds 50,000 rows. `queue.db`, which also holds metric points and
+session snapshots, is limited to 100 MB. When either limit is passed the
 collector deletes delivered history first, then the oldest events that were never
 uploaded. Those cannot be recovered. Over the row limit it deletes at least 512
 rows at a time; over the size limit, only about as many as it takes to get back
-under it. The number dropped is logged (at most hourly while it continues), kept
+under it.
+
+If metric points and session snapshots take up more than 75 MB, the size limit
+no longer deletes undelivered events, and `queue.db` can stay above 100 MB.
+Metric points follow the same rules, but dropped ones are not counted.
+
+The number of events dropped is logged (at most hourly while it continues), kept
 across restarts, and shown as `evicted` in `status`, as `events_evicted` on
 `/healthz`, and in the `doctor` queue check.
 
