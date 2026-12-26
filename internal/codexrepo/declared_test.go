@@ -384,7 +384,7 @@ func TestPrunedWorktreeStillBelongsToItsRepository(t *testing.T) {
 	assertProject(t, worktree, "whole", "named:whole", TierDeclared)
 }
 
-func TestInvalidGitDirectoryDoesNotRenameRepository(t *testing.T) {
+func TestInvalidGitDirectoryIsPartOfItsRepository(t *testing.T) {
 	isolateConfig(t)
 	repo := filepath.Join(t.TempDir(), "mono")
 	newRepo(t, repo, "https://github.com/acme/mono.git")
@@ -394,6 +394,12 @@ func TestInvalidGitDirectoryDoesNotRenameRepository(t *testing.T) {
 
 	assertProject(t, tool, "xtool", "named:xtool", TierDeclared)
 	assertProject(t, repo, "mono", "github.com/acme/mono", TierRemote)
+
+	if _, err := Undeclare(tool); err != nil {
+		t.Fatal(err)
+	}
+	mustDeclare(t, repo, "whole")
+	assertProject(t, tool, "whole", "named:whole", TierDeclared)
 }
 
 func TestBareRepositoryKeepsItsIdentityAndSharesItWithWorktrees(t *testing.T) {
