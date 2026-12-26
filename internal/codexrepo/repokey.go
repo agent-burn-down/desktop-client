@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"net/url"
-	"os/exec"
 	"regexp"
 	"strings"
 	"unicode/utf8"
@@ -105,16 +104,11 @@ func inferAttribution(cwd string) Attribution {
 // path, or "" if there is none (not a repo, no origin, git missing, or the
 // command errors or times out).
 func gitOriginRemote(path string) string {
-	// #nosec G204 -- git and every option are fixed; path is a single
-	// argument to -C and is never interpreted by a shell, matching
-	// gitCommonRoot's hardening.
-	cmd := exec.Command("git", "-C", path, "remote", "get-url", "origin")
-	cmd.Stderr = nil
-	out, err := cmd.Output()
+	out, err := gitOutput(path, "remote", "get-url", "origin")
 	if err != nil {
 		return ""
 	}
-	return strings.TrimSpace(string(out))
+	return out
 }
 
 // normalizeRemote turns a git origin remote into a "<host>/<owner>/<name>"

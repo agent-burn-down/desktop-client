@@ -85,7 +85,7 @@ func flattenDataPoint(dp any, name, repo string) *api.MetricPoint {
 		Value:      *value,
 		Timestamp:  metricTimestamp(m),
 		Model:      asString(pyOr(attrs["model"], attrs["slug"])),
-		Repo:       asString(pyOr(repo, attrs["repo"], attrs["repository"])),
+		Repo:       repoLabel(repo, attrs),
 		SessionID:  asString(firstAttr(attrs, sessionAliases...)),
 	}
 }

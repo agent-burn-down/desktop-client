@@ -6,7 +6,6 @@ import (
 	"bufio"
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -410,16 +409,8 @@ func collapseWorktreePath(path string) string {
 }
 
 func gitCommonRoot(path string) string {
-	// #nosec G204 -- git and every option are fixed; path is a single argument
-	// to -C and is never interpreted by a shell.
-	cmd := exec.Command("git", "-C", path, "rev-parse", "--path-format=absolute", "--git-common-dir")
-	cmd.Stderr = nil
-	out, err := cmd.Output()
-	if err != nil {
-		return ""
-	}
-	commonDir := strings.TrimSpace(string(out))
-	if commonDir == "" {
+	commonDir, err := gitOutput(path, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil || commonDir == "" {
 		return ""
 	}
 	if filepath.Base(commonDir) == ".git" {

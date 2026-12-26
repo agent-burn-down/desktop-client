@@ -32,6 +32,26 @@ else. The exception is `repo_key`, which the collector derives itself (see
 | `repo_key` | Repository identity derived by the collector, or null |
 | `error_message` | Error string, truncated to 2 KB |
 
+## Repository label
+
+An agent can send its own `repo` or `repository` attribute on events and metric
+points. The collector drops that value when it:
+
+- contains `/`, `\` or a percent-encoded one, or starts with `~` or a drive letter
+- looks like `user@host:` or `user:password@host`
+- contains text the backend treats as private, such as `api-key`, `token=` or
+  `bearer `, or looks like an access token
+- is longer than 240 characters or contains a control character
+
+An event then gets the label the collector resolves itself, if it can. A metric
+point is sent with a null `repo`. With `serve --repo`, that name is used instead
+of the attribute. These checks can't recognize every secret.
+
+Session summaries apply the same checks to every label, including a directory
+name. A directory called `api-key-rotator` therefore has a null `repo` in its
+session summaries, because the backend would reject the whole upload. Its events
+still carry the name.
+
 ## Repository identity
 
 `repo_key` lets the backend tell apart two projects that share a directory name.
