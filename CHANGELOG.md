@@ -4,6 +4,8 @@ All notable changes to `burndown-cli` are documented here.
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-31
+
 ### Added
 
 - OpenCode support, tested with 2.7.0. Requests become `opencode.api_request`
