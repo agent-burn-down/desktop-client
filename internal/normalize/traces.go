@@ -73,21 +73,32 @@ func (t *TraceSessions) lookup(traceID string) string {
 	return t.ids[traceID]
 }
 
-// copilotSpan is one span from a Copilot scope, with its attributes decoded.
-type copilotSpan struct {
-	raw   map[string]any
-	attrs map[string]any
+// traceSource is the agent that emitted a span.
+type traceSource int
+
+const (
+	sourceUnknown traceSource = iota
+	sourceCopilot
+	sourceOpenCode
+)
+
+// agentSpan is one span from a supported agent, with its attributes decoded.
+type agentSpan struct {
+	source traceSource
+	raw    map[string]any
+	attrs  map[string]any
 }
 
-// NormalizeTraceBatch converts an OTLP/HTTP traces batch from Copilot CLI into
-// NormalizedEvents: each chat span becomes a copilot.api_request carrying
+// NormalizeTraceBatch converts an OTLP/HTTP traces batch from Copilot CLI or
+// OpenCode into NormalizedEvents. For OpenCode see convertOpenCodeSpan. For
+// Copilot, each chat span becomes a copilot.api_request carrying
 // model and token usage, each execute_tool span a copilot.tool_result, and the
 // session-shutdown and skill-invoked span events become copilot.session.end
 // and copilot.skill_invoked. invoke_agent spans yield no event of their own
 // because their token totals repeat the chat spans beneath them.
 //
-// Spans outside a Copilot scope, and Copilot spans of any other operation, are
-// counted in dropped. repo, when non-empty, is stamped on every event.
+// Spans from any other program, and agent spans of any other kind, are counted
+// in dropped. repo, when non-empty, is stamped on every event.
 //
 // Privacy: only allowlisted metadata attributes are read. Captured message
 // content (gen_ai.input.messages, gen_ai.tool.call.arguments, ...) is never
@@ -98,13 +109,18 @@ func NormalizeTraceBatch(
 	if sessions == nil {
 		sessions = NewTraceSessions()
 	}
-	spans, dropped := collectCopilotSpans(payload)
+	spans, dropped := collectAgentSpans(payload)
 	for _, s := range spans {
 		sessions.remember(asStr(s.raw["traceId"]), conversationID(s.attrs))
 	}
 	var events []api.NormalizedEvent
 	for _, s := range spans {
-		converted := convertSpan(s, repo, sessions)
+		var converted []api.NormalizedEvent
+		if s.source == sourceOpenCode {
+			converted = convertOpenCodeSpan(s, repo)
+		} else {
+			converted = convertCopilotSpan(s, repo, sessions)
+		}
 		if len(converted) == 0 {
 			dropped++
 		}
@@ -113,10 +129,11 @@ func NormalizeTraceBatch(
 	return events, dropped
 }
 
-// collectCopilotSpans walks resourceSpans[].scopeSpans[].spans[], returning
-// the spans emitted by Copilot and the count of spans from any other source.
-func collectCopilotSpans(payload map[string]any) ([]copilotSpan, int) {
-	var spans []copilotSpan
+// collectAgentSpans walks resourceSpans[].scopeSpans[].spans[], returning
+// the spans emitted by supported agents and the count of spans from any other
+// source.
+func collectAgentSpans(payload map[string]any) ([]agentSpan, int) {
+	var spans []agentSpan
 	dropped := 0
 	for _, rs := range asSlice(payload["resourceSpans"]) {
 		rsm, ok := rs.(map[string]any)
@@ -129,27 +146,38 @@ func collectCopilotSpans(payload map[string]any) ([]copilotSpan, int) {
 			if !ok {
 				continue
 			}
-			copilot := isCopilotSource(asStr(mapField(ssm, "scope")["name"]), service)
+			source := spanSource(asStr(mapField(ssm, "scope")["name"]), service)
 			for _, sp := range asSlice(ssm["spans"]) {
 				spm, ok := sp.(map[string]any)
-				if !ok || !copilot {
+				if !ok || source == sourceUnknown {
 					dropped++
 					continue
 				}
-				spans = append(spans, copilotSpan{raw: spm, attrs: attrsToMap(spm["attributes"])})
+				spans = append(spans, agentSpan{
+					source: source, raw: spm, attrs: attrsToMap(spm["attributes"]),
+				})
 			}
 		}
 	}
 	return spans, dropped
 }
 
-func isCopilotSource(scope, service string) bool {
-	return strings.HasPrefix(scope, copilotScopeName) || service == copilotServiceName
+func spanSource(scope, service string) traceSource {
+	switch {
+	case strings.HasPrefix(scope, copilotScopeName), service == copilotServiceName:
+		return sourceCopilot
+	case service == openCodeServiceName:
+		return sourceOpenCode
+	default:
+		return sourceUnknown
+	}
 }
 
-// convertSpan maps one Copilot span to its normalized events: the span's own
+// convertCopilotSpan maps one Copilot span to its normalized events: the span's own
 // event (chat or execute_tool), followed by any recognized span events.
-func convertSpan(s copilotSpan, repo string, sessions *TraceSessions) []api.NormalizedEvent {
+func convertCopilotSpan(
+	s agentSpan, repo string, sessions *TraceSessions,
+) []api.NormalizedEvent {
 	session := conversationID(s.attrs)
 	if session == "" {
 		session = sessions.lookup(asStr(s.raw["traceId"]))
@@ -171,7 +199,7 @@ func convertSpan(s copilotSpan, repo string, sessions *TraceSessions) []api.Norm
 // chatEvent builds a copilot.api_request from a chat span (one LLM request).
 // cache_write tokens map to the cache-creation field; reasoning tokens are
 // part of output tokens and are not added again.
-func chatEvent(s copilotSpan, base api.NormalizedEvent) api.NormalizedEvent {
+func chatEvent(s agentSpan, base api.NormalizedEvent) api.NormalizedEvent {
 	ev := base
 	ev.EventName = strPtr(copilotNamespace + "api_request")
 	ev.Timestamp = spanTimestamp(s.raw)
@@ -190,7 +218,7 @@ func chatEvent(s copilotSpan, base api.NormalizedEvent) api.NormalizedEvent {
 
 // toolEvent builds a copilot.tool_result from an execute_tool span. Success is
 // the absence of an error; duration is the span's own wall time.
-func toolEvent(s copilotSpan, base api.NormalizedEvent) api.NormalizedEvent {
+func toolEvent(s agentSpan, base api.NormalizedEvent) api.NormalizedEvent {
 	ev := base
 	ev.EventName = strPtr(copilotNamespace + "tool_result")
 	ev.Timestamp = spanTimestamp(s.raw)
@@ -231,7 +259,7 @@ func spanEvents(span map[string]any, base api.NormalizedEvent) []api.NormalizedE
 // spanError returns the span's error.type label, or "error" when only the
 // span status marks it failed. status.message is deliberately not used: it is
 // free text that can echo tool output.
-func spanError(s copilotSpan) *string {
+func spanError(s agentSpan) *string {
 	if label := displayIdentity(s.attrs["error.type"], maxToolNameLen); label != nil {
 		return label
 	}

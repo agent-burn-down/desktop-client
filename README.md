@@ -7,7 +7,7 @@
 [![Platform: macOS](https://img.shields.io/badge/platform-macOS-lightgrey.svg)](#install)
 
 Local telemetry collector for coding agents. It runs on your machine, receives
-OTLP telemetry from Claude Code, Codex, and GitHub Copilot CLI on
+OTLP telemetry from Claude Code, Codex, GitHub Copilot CLI, and OpenCode on
 `127.0.0.1:8765`, keeps only
 metadata, and uploads that metadata to the Agent Burn Down backend at
 `collector.agentburndown.com`.
@@ -130,7 +130,7 @@ the printed URL from any other device to approve.
 
 ### 3. Configure your agents
 
-`setup` detects Claude Code, Codex, and GitHub Copilot CLI and adds the OTEL
+`setup` detects Claude Code, Codex, GitHub Copilot CLI, and OpenCode and adds the OTEL
 settings that point them at the local collector. It only adds missing keys, preserves every existing
 value, and backs up each file it touches with a timestamped copy first. A second
 run is a no-op.
@@ -163,7 +163,7 @@ Codex: backed up to /Users/you/.codex/config.toml.toml.bak.20260711-193038
 Codex: updated
 Copilot CLI: backed up to /Users/you/.zshrc.bak.20260711-193038
 Copilot CLI: updated
-Restart Claude Code and Codex, and open a new shell for Copilot CLI, so the new OTEL settings take effect.
+Restart Claude Code and Codex, open a new shell for Copilot CLI, and run `opencode service restart` for OpenCode, so the new OTEL settings take effect.
 If the collector daemon is already running, restart it (`burndown-cli service start`,
 or restart `serve`) so it picks up the new token.
 ```
@@ -182,6 +182,11 @@ to your zsh or bash rc file that wraps `copilot` and `gh copilot` with the
 endpoint and token. Nothing is exported shell-wide. Open a new terminal
 afterward. See the [quickstart](docs/quickstart.md#3-configure-your-agents) for
 the exact variables.
+
+For OpenCode (tested with 2.7.0), `setup` adds the endpoint and token to `env` in
+`~/.config/opencode/service.json`, which its background service reads. Run
+`opencode service restart` afterward; that interrupts any session in progress. If
+OpenCode already exports to another endpoint, `setup` skips it.
 
 ### 4. Install the background service
 
@@ -278,7 +283,7 @@ older than the retention window are pruned automatically.
 | `login` | Register this machine with a collector key and save credentials |
 | `logout` | Remove the collector key from this machine (does not revoke it on the server) |
 | `register` | Re-register this machine and refresh collector id and policy |
-| `setup` | Configure Claude Code, Codex, and Copilot CLI to export telemetry to the collector |
+| `setup` | Configure Claude Code, Codex, Copilot CLI, and OpenCode to export telemetry to the collector |
 | `serve` | Run the collector daemon (receiver, normalize, filter, queue, upload) |
 | `service` | Manage the background service (`install`, `start`, `status`, `stop`, `uninstall`) |
 | `project` | Choose the project a directory reports as (`set`, `unset`, `show`) |
@@ -359,6 +364,14 @@ Remove the collector fully in four steps.
    delete everything from `# >>> burndown copilot >>>` through
    `# <<< burndown copilot <<<`, then open a new terminal.
 
+   For OpenCode, run:
+
+   ```
+   opencode service unset env OTEL_EXPORTER_OTLP_ENDPOINT
+   opencode service unset env OTEL_EXPORTER_OTLP_HEADERS
+   opencode service restart
+   ```
+
 **Downgrading.** A pre-credstore build (before the collector key moved into the
 keychain) does not know to read it from there: it looks at `config.json`, finds
 no `collector_key`, and behaves as if you never logged in — while the old key
@@ -398,7 +411,7 @@ key was revoked or expired before registration completed; run
 
 **Agent not detected.** `setup` skips an agent it does not detect. Force it with
 `burndown-cli setup --claude`, `burndown-cli setup --codex`,
-`burndown-cli setup --copilot`, or `burndown-cli setup --all`.
+`burndown-cli setup --copilot`, `burndown-cli setup --opencode`, or `burndown-cli setup --all`.
 
 **No data in the dashboard or stats.** Confirm the agents were restarted after
 `setup`, then check counters with `burndown-cli status`: `received` should climb

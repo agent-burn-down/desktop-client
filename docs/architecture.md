@@ -1,14 +1,14 @@
 # Architecture
 
 The collector is a single daemon (`burndown-cli serve`) with a linear pipeline.
-Claude Code, Codex, and Copilot CLI export OTLP telemetry to a loopback
+Claude Code, Codex, Copilot CLI, and OpenCode export OTLP telemetry to a loopback
 endpoint; the daemon
 normalizes it to metadata, queues it durably, and uploads it to the backend.
 
 ```mermaid
 flowchart LR
     A["Claude Code / Codex"] -->|"OTLP logs over HTTP<br/>127.0.0.1:8765/v1/logs"| R[receiver]
-    C["Copilot CLI"] -->|"OTLP traces over HTTP<br/>127.0.0.1:8765/v1/traces"| R
+    C["Copilot CLI / OpenCode"] -->|"OTLP traces over HTTP<br/>127.0.0.1:8765/v1/traces"| R
     R --> N[normalize]
     N --> F[filter]
     F --> Q[("event + session queues<br/>~/.burndown/queue.db")]
@@ -19,7 +19,7 @@ flowchart LR
 ## Stages
 
 **receiver** — binds `127.0.0.1:8765` and accepts OTLP/HTTP JSON batches at
-`/v1/logs` (Claude Code, Codex), `/v1/metrics`, and `/v1/traces` (Copilot CLI). It refuses to bind any non-loopback address, so telemetry never
+`/v1/logs` (Claude Code, Codex), `/v1/metrics`, and `/v1/traces` (Copilot CLI, OpenCode). It refuses to bind any non-loopback address, so telemetry never
 leaves the machine unencrypted or reaches the network. `setup` also writes a
 random per-installation token into the agents' `OTEL_EXPORTER_OTLP_HEADERS`;
 the receiver validates it when present but currently still accepts a request
@@ -41,10 +41,20 @@ attribute tool calls that arrive in a later export batch than their chat span.
 Copilot telemetry carries no working directory, so Copilot events have no
 `repo` unless `serve --repo` is set.
 
+OpenCode traces its whole server, hundreds of spans per prompt, and two of them
+become events: `SessionStep.attempt` (one LLM request) becomes an
+`opencode.api_request`, and `Tool.execute` an `opencode.tool_result`. The rest are
+dropped and show up in the `received` counter. OpenCode counts cached tokens
+inside its input tokens, so they are subtracted. A cost of zero from OpenAI or
+Anthropic is treated as a subscription login and left unset, so the backend
+estimates list price; any other zero, such as an Ollama model, is kept. These are
+OpenCode's internal span names, so a future release could rename them.
+
 For agent logs, the daemon resolves the session id against local metadata. Codex
 uses `~/.codex/sessions/**/*.jsonl` and archived sessions; Claude Code uses
-`~/.claude/projects/**/*.jsonl`. Only session ids and working directories are
-read. The latest working directory is preferred, Git worktrees are collapsed to
+`~/.claude/projects/**/*.jsonl`; OpenCode uses the `session_v2` table in
+`~/.local/share/opencode/opencode.db`, opened read-only. Only session ids and
+working directories are read. The latest working directory is preferred, Git worktrees are collapsed to
 their common repository, known agent worktree layouts are collapsed even after
 deletion, and non-Git directories use their directory name as the project key.
 A name declared with `project set` replaces all of that for its directory. Names

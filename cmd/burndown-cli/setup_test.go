@@ -28,6 +28,7 @@ func setupDirs(t *testing.T) (claudeDir, codexDir string) {
 	t.Setenv(setup.EnvClaudeDir, claudeDir)
 	t.Setenv(setup.EnvCodexDir, codexDir)
 	t.Setenv(setup.EnvCopilotDir, t.TempDir())
+	t.Setenv(setup.EnvOpenCodeDir, t.TempDir())
 	t.Setenv(setup.EnvShellRC, filepath.Join(t.TempDir(), ".zshrc"))
 	t.Setenv(config.EnvConfigDir, t.TempDir())
 	stubPlatformService(t, &fakeSetupService{status: platform.Status{State: platform.StateNotInstalled}})
@@ -180,6 +181,7 @@ func TestSetupNotDetectedIsHonest(t *testing.T) {
 	t.Setenv(setup.EnvClaudeDir, filepath.Join(t.TempDir(), "nope"))
 	t.Setenv(setup.EnvCodexDir, filepath.Join(t.TempDir(), "nope"))
 	t.Setenv(setup.EnvCopilotDir, filepath.Join(t.TempDir(), "nope"))
+	t.Setenv(setup.EnvOpenCodeDir, filepath.Join(t.TempDir(), "nope"))
 	t.Setenv(setup.EnvShellRC, filepath.Join(t.TempDir(), ".zshrc"))
 	t.Setenv(config.EnvConfigDir, t.TempDir())
 	t.Setenv("PATH", "")
@@ -277,5 +279,54 @@ func TestSetupCopilotUnsupportedShellSkipsWithoutFailing(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(claudeDir, "settings.json")); err != nil {
 		t.Errorf("Claude Code should still be configured: %v", err)
+	}
+}
+
+// TestSetupOpenCodeWritesServiceEnvOnce proves --opencode writes the persisted
+// token to service.json without echoing it, and a rerun is a no-op.
+func TestSetupOpenCodeWritesServiceEnvOnce(t *testing.T) {
+	setupDirs(t)
+	path := filepath.Join(os.Getenv(setup.EnvOpenCodeDir), "service.json")
+
+	out, err := runCmd(t, "setup", "--opencode", "--yes")
+	if err != nil {
+		t.Fatalf("setup apply: %v\n%s", err, out)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"OTEL_EXPORTER_OTLP_ENDPOINT": "http://127.0.0.1:8765"`) ||
+		!strings.Contains(string(data), "X-Burndown-Token=") ||
+		strings.Contains(out, "X-Burndown-Token=") {
+		t.Fatalf("service.json wrong or token echoed:\n%s\n---\n%s", data, out)
+	}
+	if !strings.Contains(out, "opencode service restart") {
+		t.Errorf("expected the restart instruction, got: %q", out)
+	}
+	out, err = runCmd(t, "setup", "--opencode", "--check")
+	if err != nil || !strings.Contains(out, "OpenCode: up to date") {
+		t.Fatalf("rerun should be a no-op, got err=%v out=%q", err, out)
+	}
+}
+
+// TestSetupOpenCodeOtherEndpointSkipsWithoutFailing proves an OpenCode that
+// already exports elsewhere is left alone while the other agents are set up.
+func TestSetupOpenCodeOtherEndpointSkipsWithoutFailing(t *testing.T) {
+	claudeDir, _ := setupDirs(t)
+	path := filepath.Join(os.Getenv(setup.EnvOpenCodeDir), "service.json")
+	const existing = `{"env":{"OTEL_EXPORTER_OTLP_ENDPOINT":"https://otel.example.com"}}`
+	if err := os.WriteFile(path, []byte(existing), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runCmd(t, "setup", "--claude", "--opencode", "--yes")
+	if err != nil || !strings.Contains(out, "OpenCode: skipped") {
+		t.Fatalf("err=%v out=%q", err, out)
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != existing {
+		t.Errorf("service.json changed: %s (err %v)", data, err)
+	}
+	if _, err := os.Stat(filepath.Join(claudeDir, "settings.json")); err != nil {
+		t.Errorf("Claude Code not configured: %v", err)
 	}
 }

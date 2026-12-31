@@ -71,7 +71,7 @@ the default automatically migrate that exact stored URL to the dedicated
 
 ## 3. Configure your agents
 
-`setup` detects Claude Code, Codex, and GitHub Copilot CLI and adds the OTEL
+`setup` detects Claude Code, Codex, GitHub Copilot CLI, and OpenCode and adds the OTEL
 settings that point them
 at the local collector. It only adds missing keys, preserves every existing
 value, and backs up each file it touches with a timestamped copy first. A second
@@ -130,16 +130,31 @@ between `# >>> burndown copilot >>>` and `# <<< burndown copilot <<<` to stop.
 Other shells (fish, nushell) are skipped with a warning. Copilot CLI 1.0.106 or
 later is required, since earlier releases refused plain-`http://` endpoints.
 
+What it writes to `~/.config/opencode/service.json` (under `env`), tested with
+OpenCode 2.7.0:
+
+| Key | Value |
+|-----|-------|
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://127.0.0.1:8765` |
+| `OTEL_EXPORTER_OTLP_HEADERS` | `X-Burndown-Token=<generated per-installation token>` |
+
+This is the environment of OpenCode's background service, the same setting that
+`opencode service set env` changes. Run `opencode service restart` to apply it;
+`setup` doesn't, because a restart interrupts any session in progress. Re-running
+`setup` updates a changed port or token. If OpenCode already exports to an
+endpoint `setup` didn't write, it is skipped with a warning, because OpenCode can
+only export to one.
+
 Useful flags:
 
 - `--check` — dry run; prints pending changes and exits non-zero if any are pending.
-- `--claude` / `--codex` / `--copilot` — configure a specific agent even if it was not detected.
+- `--claude` / `--codex` / `--copilot` / `--opencode` — configure a specific agent even if it was not detected.
 - `--all` — configure every agent regardless of detection.
 - `--port <port>` — point agents at a non-default receiver port.
 - `--yes` — skip the confirmation prompt.
 
-Restart Claude Code and Codex, and open a new terminal for Copilot CLI,
-afterward so they pick up the new settings. If the
+Restart Claude Code and Codex, open a new terminal for Copilot CLI, and run
+`opencode service restart` for OpenCode afterward so they pick up the new settings. If the
 collector daemon is already running as the managed service, `setup` restarts it
 automatically so it picks up the new token; otherwise it prints a reminder to
 restart it yourself.

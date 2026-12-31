@@ -1,5 +1,5 @@
 // Package codexrepo resolves agent session IDs to stable repository keys using
-// local, metadata-only fields in Codex and Claude session files.
+// local, metadata-only fields in Codex, Claude, and OpenCode session data.
 package codexrepo
 
 import (
@@ -27,12 +27,13 @@ type Resolver struct {
 	archiveDir        string
 	claudeProjectsDir string
 
-	mu          sync.Mutex
-	index       map[string]string
-	cache       map[string]cacheEntry
-	claudeIndex map[string]string
-	claudeCache map[string]cacheEntry
-	declared    declaredVersion
+	mu            sync.Mutex
+	index         map[string]string
+	cache         map[string]cacheEntry
+	claudeIndex   map[string]string
+	claudeCache   map[string]cacheEntry
+	openCodeCache map[string]cacheEntry
+	declared      declaredVersion
 }
 
 type cacheEntry struct {
@@ -91,6 +92,7 @@ func NewWithHomes(codexHome, claudeHome string) *Resolver {
 		cache:             make(map[string]cacheEntry),
 		claudeIndex:       make(map[string]string),
 		claudeCache:       make(map[string]cacheEntry),
+		openCodeCache:     make(map[string]cacheEntry),
 	}
 }
 
@@ -195,6 +197,7 @@ func (r *Resolver) dropStaleCache() {
 	r.declared = version
 	clear(r.cache)
 	clear(r.claudeCache)
+	clear(r.openCodeCache)
 }
 
 // identify returns cwd's project. An unreadable declarations file must not drop

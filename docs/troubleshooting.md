@@ -95,6 +95,7 @@ an unreachable backend, or a stopped collector.
 burndown-cli setup --claude
 burndown-cli setup --codex
 burndown-cli setup --copilot
+burndown-cli setup --opencode
 burndown-cli setup --all
 ```
 
@@ -106,7 +107,8 @@ burndown-cli setup --all
    shows the plain binary, the managed block is not loaded. Copilot CLI must be
    1.0.106 or later; earlier releases silently refuse `http://` endpoints.
    `/healthz`'s `traces_received` counter (`burndown-cli status`) climbs once
-   Copilot is exporting.
+   Copilot is exporting. For OpenCode, see
+   [OpenCode sessions don't appear](#opencode-sessions-dont-appear).
 2. Check counters:
 
    ```
@@ -125,6 +127,26 @@ burndown-cli setup --all
 4. Check `burndown-cli stats` for recent local usage. Note that `stats` only
    counts events already uploaded and still inside the retention window (default
    7 days), so a brand-new event appears after the next upload cycle.
+
+## OpenCode sessions don't appear
+
+OpenCode exports from its background service, which reads the settings only when it
+starts. Run `opencode service restart`, then check that `traces_received` on
+`/healthz` climbs as you use it.
+
+If it doesn't, the session probably isn't running in that service.
+`opencode --standalone` doesn't read `service.json`, and neither does the
+in-process server OpenCode falls back to when the service can't start, for example
+because its port is taken. `opencode service start` prints the reason. To report
+from a standalone run, set `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:8765` for
+that command.
+
+If `setup` prints `OpenCode: skipped`, OpenCode already exports to another
+endpoint. Remove it with
+`opencode service unset env OTEL_EXPORTER_OTLP_ENDPOINT` and run `setup` again.
+
+Totals run slightly below OpenCode's own, because its session-title requests don't
+report usage in their spans.
 
 ## Agent events show an unknown project
 

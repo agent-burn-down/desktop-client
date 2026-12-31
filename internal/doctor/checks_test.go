@@ -378,6 +378,7 @@ func TestCheckAgents(t *testing.T) {
 	t.Setenv("BURNDOWN_CLAUDE_DIR", claudeDir)
 	t.Setenv("BURNDOWN_CODEX_DIR", codexDir)
 	t.Setenv("BURNDOWN_COPILOT_DIR", filepath.Join(t.TempDir(), "no-copilot"))
+	t.Setenv("BURNDOWN_OPENCODE_DIR", filepath.Join(t.TempDir(), "no-opencode"))
 	r := checkAgents(8765, nil, os.ErrNotExist)
 	if r.Status != Fail || r.Hint == "" {
 		t.Errorf("misconfigured agents should fail with hint: %+v", r)
@@ -394,6 +395,7 @@ func TestCheckAgentsAcceptsSetupWriterOutput(t *testing.T) {
 	missingClaudeDir := filepath.Join(t.TempDir(), "does-not-exist")
 	t.Setenv("BURNDOWN_CODEX_DIR", codexDir)
 	t.Setenv("BURNDOWN_COPILOT_DIR", filepath.Join(t.TempDir(), "no-copilot"))
+	t.Setenv("BURNDOWN_OPENCODE_DIR", filepath.Join(t.TempDir(), "no-opencode"))
 	t.Setenv("BURNDOWN_CLAUDE_DIR", missingClaudeDir)
 	t.Setenv("PATH", "")
 
@@ -423,6 +425,7 @@ func TestCheckAgentsTokenMismatchFails(t *testing.T) {
 	missingClaudeDir := filepath.Join(t.TempDir(), "does-not-exist")
 	t.Setenv("BURNDOWN_CODEX_DIR", codexDir)
 	t.Setenv("BURNDOWN_COPILOT_DIR", filepath.Join(t.TempDir(), "no-copilot"))
+	t.Setenv("BURNDOWN_OPENCODE_DIR", filepath.Join(t.TempDir(), "no-opencode"))
 	t.Setenv("BURNDOWN_CLAUDE_DIR", missingClaudeDir)
 	t.Setenv("PATH", "")
 
@@ -448,6 +451,7 @@ func TestCheckAgentsNoneDetected(t *testing.T) {
 	t.Setenv("BURNDOWN_CLAUDE_DIR", missing)
 	t.Setenv("BURNDOWN_CODEX_DIR", missing)
 	t.Setenv("BURNDOWN_COPILOT_DIR", filepath.Join(t.TempDir(), "no-copilot"))
+	t.Setenv("BURNDOWN_OPENCODE_DIR", filepath.Join(t.TempDir(), "no-opencode"))
 	t.Setenv("PATH", "")
 	r := checkAgents(8765, nil, os.ErrNotExist)
 	if r.Status != Warn || r.Hint == "" {
@@ -462,6 +466,7 @@ func TestCheckAgentsCopilot(t *testing.T) {
 	t.Setenv("BURNDOWN_CLAUDE_DIR", missing)
 	t.Setenv("BURNDOWN_CODEX_DIR", missing)
 	t.Setenv("BURNDOWN_COPILOT_DIR", t.TempDir())
+	t.Setenv("BURNDOWN_OPENCODE_DIR", missing)
 	t.Setenv("BURNDOWN_SHELL_RC", filepath.Join(t.TempDir(), ".zshrc"))
 	t.Setenv("PATH", "")
 
@@ -533,5 +538,30 @@ func TestCheckQueueDaemonDownNearCapacity(t *testing.T) {
 	r := newDoctor(t, Config{QueuePath: dbPath}).checkQueue(false, nil)
 	if r.Status != Warn || !strings.Contains(r.Detail, "512 undelivered events dropped") {
 		t.Fatalf("got %s %q", r.Status, r.Detail)
+	}
+}
+
+// TestCheckAgentsOpenCode proves doctor accepts exactly what setup writes for
+// OpenCode and fails once the token drifts from it.
+func TestCheckAgentsOpenCode(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "does-not-exist")
+	t.Setenv("BURNDOWN_CODEX_DIR", missing)
+	t.Setenv("BURNDOWN_CLAUDE_DIR", missing)
+	t.Setenv("BURNDOWN_COPILOT_DIR", missing)
+	t.Setenv("BURNDOWN_OPENCODE_DIR", t.TempDir())
+	t.Setenv("PATH", "")
+
+	plan, err := setup.PlanOpenCode(8765, "tok")
+	if err != nil {
+		t.Fatalf("PlanOpenCode: %v", err)
+	}
+	if _, err := plan.Apply(); err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	if r := checkAgents(8765, &config.Config{ReceiverToken: "tok"}, nil); r.Status != Pass {
+		t.Errorf("doctor should accept setup's own output: %+v", r)
+	}
+	if r := checkAgents(8765, &config.Config{ReceiverToken: "other"}, nil); r.Status != Fail {
+		t.Errorf("token drift should fail: %+v", r)
 	}
 }
