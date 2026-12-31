@@ -288,10 +288,9 @@ func (d *Doctor) checkService() Result {
 	}
 }
 
-// checkAgents inspects Claude Code, Codex, and Copilot CLI OTEL configuration,
-// reusing the
-// setup planner. A detected-but-misconfigured agent fails; no agent detected
-// warns; correctly configured agents pass.
+// checkAgents inspects Claude Code, Codex, Copilot CLI, and OpenCode OTEL
+// configuration, reusing the setup planner. A detected-but-misconfigured agent
+// fails; no agent detected warns; correctly configured agents pass.
 //
 // token is the persisted receiver token (empty when no config exists yet, or
 // on an install that hasn't run `setup` since it was introduced). Codex's
@@ -307,6 +306,7 @@ func checkAgents(port int, cfg *config.Config, cfgErr error) Result {
 		inspectAgent("Claude Code", setup.DetectClaude, planClaude(port, token)),
 		inspectAgent("Codex", setup.DetectCodex, planCodex(port, token)),
 		inspectAgent("Copilot CLI", setup.DetectCopilot, planCopilot(port, token)),
+		inspectAgent("OpenCode", setup.DetectOpenCode, planOpenCode(port, token)),
 	}
 	var misconfig, configured []string
 	anyDetected := false
@@ -325,8 +325,8 @@ func checkAgents(port int, cfg *config.Config, cfgErr error) Result {
 	case len(misconfig) > 0:
 		return fail("agents", strings.Join(misconfig, "; "), "run `burndown-cli setup`")
 	case !anyDetected:
-		return warn("agents", "no supported agent detected (Claude Code, Codex, Copilot CLI)",
-			"install Claude Code, Codex, or Copilot CLI, then run `burndown-cli setup`")
+		return warn("agents", "no supported agent detected (Claude Code, Codex, Copilot CLI, OpenCode)",
+			"install Claude Code, Codex, Copilot CLI, or OpenCode, then run `burndown-cli setup`")
 	default:
 		return pass("agents", "OTEL configured: "+strings.Join(configured, ", "))
 	}
@@ -353,6 +353,10 @@ func planCodex(port int, token string) func() (emptier, error) {
 
 func planCopilot(port int, token string) func() (emptier, error) {
 	return func() (emptier, error) { return setup.PlanCopilot(port, token) }
+}
+
+func planOpenCode(port int, token string) func() (emptier, error) {
+	return func() (emptier, error) { return setup.PlanOpenCode(port, token) }
 }
 
 // inspectAgent detects an agent and, when present, computes whether its OTEL

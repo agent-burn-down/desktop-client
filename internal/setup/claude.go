@@ -90,7 +90,7 @@ func PlanClaude(port int, token string) (*ClaudePlan, error) {
 		return nil, err
 	}
 	path := filepath.Join(dir, "settings.json")
-	settings, env, err := loadClaudeSettings(path)
+	settings, env, err := loadEnvSettings(path)
 	if err != nil {
 		return nil, err
 	}
@@ -104,10 +104,10 @@ func PlanClaude(port int, token string) (*ClaudePlan, error) {
 	return &ClaudePlan{Path: path, additions: additions, settings: settings, env: env}, nil
 }
 
-// loadClaudeSettings reads and decodes settings.json, returning the full
+// loadEnvSettings reads and decodes an agent settings file, returning the full
 // document and its env object. A missing file yields empty maps. A non-object
 // env or invalid JSON is an error.
-func loadClaudeSettings(path string) (settings, env map[string]any, err error) {
+func loadEnvSettings(path string) (settings, env map[string]any, err error) {
 	data, err := os.ReadFile(path) //nolint:gosec // path is the agent's own settings file
 	if os.IsNotExist(err) {
 		return map[string]any{}, map[string]any{}, nil

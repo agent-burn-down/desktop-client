@@ -15,9 +15,10 @@ import (
 
 // setupFlags holds the parsed `setup` command flags.
 type setupFlags struct {
-	port                               int
-	check, all, claude, codex, copilot bool
-	yes                                bool
+	port                             int
+	check, all                       bool
+	claude, codex, copilot, opencode bool
+	yes                              bool
 }
 
 // newSetupCmd builds the `setup` command: write OTEL config for detected agents
@@ -26,12 +27,14 @@ func newSetupCmd() *cobra.Command {
 	f := &setupFlags{}
 	cmd := &cobra.Command{
 		Use:   "setup",
-		Short: "Configure Claude Code, Codex, and Copilot CLI to export telemetry to the collector",
+		Short: "Configure detected coding agents to export telemetry to the collector",
 		Long: "Detect installed agents and add the OTEL settings that point them at\n" +
 			"the local collector. Only missing keys are added; existing values are\n" +
 			"preserved; changed files are backed up first. A second run is a no-op.\n\n" +
 			"Copilot CLI reads OTEL settings only from its environment, so setup adds a\n" +
-			"marked block to your zsh/bash rc file that wraps `copilot` and `gh copilot`.",
+			"marked block to your zsh/bash rc file that wraps `copilot` and `gh copilot`.\n\n" +
+			"OpenCode reads them from its background service's environment, so setup adds\n" +
+			"them to `env` in OpenCode's service.json.",
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -45,18 +48,23 @@ func newSetupCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&f.codex, "codex", false, "configure Codex (even if not detected)")
 	cmd.Flags().BoolVar(&f.copilot, "copilot", false,
 		"configure GitHub Copilot CLI (even if not detected)")
+	cmd.Flags().BoolVar(&f.opencode, "opencode", false,
+		"configure OpenCode (even if not detected)")
 	cmd.Flags().BoolVar(&f.yes, "yes", false, "skip the confirmation prompt")
 	return cmd
+}
+
+// pendingPlan is the plan surface every agent's planner returns.
+type pendingPlan interface {
+	Empty() bool
+	Descriptions() []string
+	Apply() (string, error)
 }
 
 // agentPlan pairs an agent name with its computed plan for uniform handling.
 type agentPlan struct {
 	name string
-	plan interface {
-		Empty() bool
-		Descriptions() []string
-		Apply() (string, error)
-	}
+	plan pendingPlan
 }
 
 func runSetup(cmd *cobra.Command, f *setupFlags) error {
@@ -88,9 +96,14 @@ func runSetup(cmd *cobra.Command, f *setupFlags) error {
 // targets records which agents to configure plus the detection facts used to
 // report honestly on those left out.
 type targets struct {
-	claude, codex, copilot          bool
-	detClaude, detCodex, detCopilot bool
-	claudeDir, codexDir, copilotDir string
+	claude, codex, copilot, opencode             bool
+	detClaude, detCodex, detCopilot, detOpenCode bool
+	claudeDir, codexDir, copilotDir, openCodeDir string
+}
+
+// none reports whether no agent is selected.
+func (t targets) none() bool {
+	return !t.claude && !t.codex && !t.copilot && !t.opencode
 }
 
 // gatherPlans resolves targets, reports detection honestly, ensures the
@@ -105,7 +118,8 @@ func gatherPlans(cmd *cobra.Command, f *setupFlags) ([]agentPlan, error) {
 	reportDetection(out, "Claude Code", t.claudeDir, t.detClaude, t.claude)
 	reportDetection(out, "Codex", t.codexDir, t.detCodex, t.codex)
 	reportDetection(out, "Copilot CLI", t.copilotDir, t.detCopilot, t.copilot)
-	if !t.claude && !t.codex && !t.copilot {
+	reportDetection(out, "OpenCode", t.openCodeDir, t.detOpenCode, t.opencode)
+	if t.none() {
 		return nil, nil
 	}
 	store, err := credstore.Open()
@@ -138,53 +152,66 @@ func resolveTargets(f *setupFlags) (targets, error) {
 	if err != nil {
 		return targets{}, err
 	}
+	detOpenCode, openCodeDir, err := setup.DetectOpenCode()
+	if err != nil {
+		return targets{}, err
+	}
 	t := targets{
-		detClaude: detClaude, detCodex: detCodex, detCopilot: detCopilot,
-		claudeDir: claudeDir, codexDir: codexDir, copilotDir: copilotDir,
+		detClaude: detClaude, detCodex: detCodex,
+		detCopilot: detCopilot, detOpenCode: detOpenCode,
+		claudeDir: claudeDir, codexDir: codexDir,
+		copilotDir: copilotDir, openCodeDir: openCodeDir,
 	}
 	selectAgents(f, &t)
 	return t, nil
 }
 
 // selectAgents targets detected agents by default, or exactly those named by
-// the --all/--claude/--codex/--copilot force flags when any is set.
+// --all or the per-agent force flags when any is set.
 func selectAgents(f *setupFlags, t *targets) {
-	if !f.all && !f.claude && !f.codex && !f.copilot {
-		t.claude, t.codex, t.copilot = t.detClaude, t.detCodex, t.detCopilot
-		return
+	t.claude, t.codex, t.copilot, t.opencode = f.claude, f.codex, f.copilot, f.opencode
+	switch {
+	case f.all:
+		t.claude, t.codex, t.copilot, t.opencode = true, true, true, true
+	case t.none():
+		t.claude, t.codex = t.detClaude, t.detCodex
+		t.copilot, t.opencode = t.detCopilot, t.detOpenCode
 	}
-	t.claude, t.codex, t.copilot = f.all || f.claude, f.all || f.codex, f.all || f.copilot
 }
 
 // buildPlans computes the pending change set for each selected agent. An
-// unsupported login shell skips Copilot with a warning instead of failing the
-// whole run, since the Claude and Codex edits don't depend on it.
+// unsupported login shell (Copilot) or an existing telemetry destination
+// (OpenCode) skips that agent with a warning instead of failing the whole run,
+// since the other agents' edits don't depend on it.
 func buildPlans(w io.Writer, t targets, port int, token string) ([]agentPlan, error) {
+	agents := []struct {
+		selected bool
+		name     string
+		plan     func() (pendingPlan, error)
+	}{
+		{t.claude, "Claude Code",
+			func() (pendingPlan, error) { return setup.PlanClaude(port, token) }},
+		{t.codex, "Codex",
+			func() (pendingPlan, error) { return setup.PlanCodex(port, token) }},
+		{t.copilot, "Copilot CLI",
+			func() (pendingPlan, error) { return setup.PlanCopilot(port, token) }},
+		{t.opencode, "OpenCode",
+			func() (pendingPlan, error) { return setup.PlanOpenCode(port, token) }},
+	}
 	var plans []agentPlan
-	if t.claude {
-		p, err := setup.PlanClaude(port, token)
+	for _, a := range agents {
+		if !a.selected {
+			continue
+		}
+		p, err := a.plan()
+		if errors.Is(err, setup.ErrUnsupportedShell) || errors.Is(err, setup.ErrOtherOTLPEndpoint) {
+			outf(w, "%s: skipped: %v\n", a.name, err)
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
-		plans = append(plans, agentPlan{name: "Claude Code", plan: p})
-	}
-	if t.codex {
-		p, err := setup.PlanCodex(port, token)
-		if err != nil {
-			return nil, err
-		}
-		plans = append(plans, agentPlan{name: "Codex", plan: p})
-	}
-	if t.copilot {
-		p, err := setup.PlanCopilot(port, token)
-		switch {
-		case errors.Is(err, setup.ErrUnsupportedShell):
-			outf(w, "Copilot CLI: skipped: %v\n", err)
-		case err != nil:
-			return nil, err
-		default:
-			plans = append(plans, agentPlan{name: "Copilot CLI", plan: p})
-		}
+		plans = append(plans, agentPlan{name: a.name, plan: p})
 	}
 	return plans, nil
 }
@@ -234,8 +261,8 @@ func applyPlans(w io.Writer, plans []agentPlan) error {
 		}
 		outf(w, "%s: updated\n", ap.name)
 	}
-	outln(w, "Restart Claude Code and Codex, and open a new shell for Copilot CLI, "+
-		"so the new OTEL settings take effect.")
+	outln(w, "Restart Claude Code and Codex, open a new shell for Copilot CLI, and run "+
+		"`opencode service restart` for OpenCode, so the new OTEL settings take effect.")
 	restartCollectorService(w)
 	return nil
 }

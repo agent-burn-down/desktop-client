@@ -133,6 +133,34 @@ enables it. Even if you enable it yourself, `gen_ai.input.messages`,
 `gen_ai.tool.call.arguments`/`result` are not on the allowlist and are never
 copied.
 
+## OpenCode
+
+OpenCode also exports traces, covering its whole server. Some of its spans contain
+shell commands, file paths and tool error text. All of that reaches the collector
+over loopback, and only these attributes are read into the allowlisted fields
+above:
+
+| Span | Attribute | Field |
+|------|-----------|-------|
+| both | `session.id` | `session_id` |
+| both | `error.type` (a short label) | `error_message` |
+| `SessionStep.attempt` | `gen_ai.request.model` | `model` |
+| `SessionStep.attempt` | `gen_ai.usage.input_tokens` (less cached tokens) / `output_tokens` | `input_tokens` / `output_tokens` |
+| `SessionStep.attempt` | `gen_ai.usage.cache_read.input_tokens` / `cache_creation.input_tokens` | `cache_read_tokens` / `cache_create_tokens` |
+| `SessionStep.attempt` | `opencode.usage.cost_usd` | `cost_usd` |
+| `Tool.execute` | `gen_ai.tool.name` | `tool_name` |
+
+`gen_ai.provider.name` is also read, to tell a subscription login from a free
+model, but is not uploaded. Span timings supply `timestamp` and
+`tool_duration_ms`. Every other span is dropped, and status messages and exception
+details are never read; a failure without an `error.type` is reported as `error`.
+
+To name the project, the collector opens OpenCode's local database
+(`~/.local/share/opencode/opencode.db`) read-only and reads one column, the
+session's working directory. That database also holds your prompts and OpenCode's
+credentials; the collector does not query them. As with other agents, the
+directory itself is never uploaded, only the project label and `repo_key`.
+
 ## What never leaves the machine
 
 No prompt text, no completion text, no tool call arguments or results, and no
@@ -204,6 +232,7 @@ retention window is configurable via `retention_days` in
 | `~/.burndown/projects.json` | Directory paths and the project names you declared for them | `0600` |
 | `~/.burndown/logs/` | Service stdout and stderr | default |
 | `~/.zshrc` or `~/.bash_profile` (Copilot CLI only) | Managed `# >>> burndown copilot >>>` block holding the loopback endpoint and per-installation receiver token | unchanged from the existing file |
+| `~/.config/opencode/service.json` (OpenCode only) | Loopback endpoint and per-installation receiver token, under `env` | `0600`; unchanged if the file exists |
 
 The config directory itself is created with mode `0700`.
 

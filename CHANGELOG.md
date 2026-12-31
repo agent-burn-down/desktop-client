@@ -4,6 +4,20 @@ All notable changes to `burndown-cli` are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- OpenCode support, tested with 2.7.0. Requests become `opencode.api_request`
+  events (model, input/output/cache tokens, cost) and tool calls become
+  `opencode.tool_result` events (tool name, success, duration). Local models such
+  as Ollama's report a cost of zero. OpenCode's other spans, some of which contain
+  shell commands and paths, are dropped (#127).
+- `setup --opencode` (included in `--all` and detection) adds the collector
+  endpoint and token to `env` in OpenCode's `service.json`. Run
+  `opencode service restart` to apply it. An OpenCode that already exports to
+  another endpoint is skipped. `doctor` checks the settings (#127).
+- OpenCode events carry `repo` and `repo_key`, from the session directory in
+  OpenCode's local database (#127).
+
 ## [0.12.0] - 2026-12-25
 
 ### Added

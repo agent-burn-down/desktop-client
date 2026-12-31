@@ -1,5 +1,5 @@
 // Package receiver implements the local OTLP/HTTP JSON server that local agents
-// (Claude Code, Codex, Copilot CLI) post telemetry to. It binds loopback only, rejects
+// (Claude Code, Codex, Copilot CLI, OpenCode) post telemetry to. It binds loopback only, rejects
 // cross-origin and off-host callers, and otherwise always answers 200 so an
 // agent never observes collector failure and never retries.
 package receiver
@@ -48,8 +48,8 @@ type Config struct {
 	Handler LogHandler
 	// MetricsHandler receives decoded /v1/metrics payloads.
 	MetricsHandler LogHandler
-	// TracesHandler receives decoded /v1/traces payloads (Copilot CLI exports
-	// traces rather than logs).
+	// TracesHandler receives decoded /v1/traces payloads (Copilot CLI and
+	// OpenCode export traces rather than logs).
 	TracesHandler LogHandler
 	// Counters, if set, contributes extra counters to /healthz.
 	Counters CountersFunc
